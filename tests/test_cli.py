@@ -118,3 +118,12 @@ def test_down_reports_failed_cleanup_and_retries_the_same_request(project, capsy
     assert code == 0 and 'Console stopped' in out and not error
     done = shutdown.read_state(project)
     assert done['id'] == failed['id'] and done['phase'] == 'stopped'
+
+
+def test_version_names_the_build(capsys, monkeypatch):
+    import nerv
+    monkeypatch.setattr(nerv, 'build', lambda: 'abc1234, ~/Dev/labs/nerv')
+    code, out, _ = run(capsys, '--version')
+    assert code == 0 and out.strip() == f'nerv {nerv.__version__} (abc1234, ~/Dev/labs/nerv)'
+    monkeypatch.setattr(nerv, 'build', lambda: None)
+    assert run(capsys, '--version')[1].strip() == f'nerv {nerv.__version__}'

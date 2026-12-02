@@ -1,8 +1,47 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.2.0 (2026-12-03)
 
-First public release.
+### Added
+
+- Interactive `nerv init`: asks for the project and each member one by one,
+  including the Codex account folder, working directory and role template (`peer`
+  for a team of equals), then optional groups. `--member` and `--no-input` never prompt.
+- Ghostty tabs by default on macOS, with tmux hidden underneath; `nerv attach`
+  reuses open tabs, and `nerv down` closes them
+- Login checks: `nerv up` and `nerv login` run each logged-out Codex or Claude
+  account's login flow, one after another. A new Codex account folder counts as
+  logged out.
+- `nerv sessions attach/forget`: bind existing Codex, Claude Code or OpenCode
+  conversations. A lost or moved session is reported, never silently replaced.
+- Relaunch asks members that are already running for a fresh status
+- Work-loop protocol: reread after each task, bounded review when idle, proposals
+  kept apart from assignments
+- Per-member working directories (`cwd`) and named `[groups]` with their own
+  dashboard conversations
+- `nerv refresh` restarts only the relay and dashboard
+- `nerv --version` shows the commit being run
+
+### Changed
+
+- Claude Code hooks are passed with `claude --settings` at launch; nothing is
+  written to the repository's `.claude/`
+- Safe shutdown waits until every session is idle with an empty queue, blocks
+  `nerv up` during a drain, and verifies the console really stopped
+
+### Fixed
+
+- Prompts sent to a busy Claude session are held until the turn ends. They survive
+  failed terminal sends and respect delivery stops and retry limits.
+- A closing console no longer wakes agents
+- The dashboard's chat list shows one conversation per row instead of tall columns
+- `sessions attach` and `forget` refuse to rebind a member whose console is running
+- Failed shutdown cleanup stays paused and can be retried with `nerv down`;
+  listener checks require evidence that the dashboard port closed
+
+## 0.1.0 (2026-12-02)
+
+First public version.
 
 - Project config in `.nerv/nerv.toml`, `nerv init` scaffolding with a short agent
   protocol and role templates
@@ -15,31 +54,5 @@ First public release.
   OpenCode 2.x (service API)
 - `nerv up` / `attach` / `down` console on tmux, with optional Ghostty tabs and a safe
   shutdown handshake
-- Login checks: `nerv up` and `nerv login` run each logged-out Codex or Claude
-  account's login flow, one after another
-- `nerv sessions attach/forget`: bind existing Codex, Claude Code or OpenCode
-  conversations; a lost or moved session is reported, never silently replaced
-- Relaunch asks running members for a fresh status; Ghostty tabs are reused
-- Work-loop protocol: reread after each task, bounded review when idle, proposals
-  kept apart from assignments
-- Safe shutdown holds prompts for busy Claude sessions, waits until every session
-  is idle with an empty queue, blocks `nerv up` during a drain and verifies the
-  console stopped
-- Per-member working directories (`cwd`) and named `[groups]`
-- `nerv refresh` restarts only the relay and dashboard
-- Interactive `nerv init`: asks for the project and each member one by one,
-  including the Codex account folder, working directory and role template (`peer`
-  for a team of equals), then optional groups
-- Ghostty tabs by default on macOS, with tmux hidden underneath; `nerv attach`
-  reuses open tabs, and `nerv down` closes them
-- A new Codex account folder counts as logged out, so `nerv up` asks for the login
-- Local dashboard with team status, task board, and team/group/member chat
+- Local dashboard with team status, task board and chat
 - MCP server exposing the board as agent tools
-
-### Fixes (2026-12-02)
-
-- Held prompts survive failed terminal sends and honor persistent delivery stops
-  and retry limits, preventing lost requests and unwanted wake-ups
-- Session attachment refuses to change bindings beneath a running member console
-- Failed shutdown cleanup stays paused and can be retried with `nerv down`;
-  listener checks require evidence that the dashboard port closed

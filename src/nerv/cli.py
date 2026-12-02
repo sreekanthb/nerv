@@ -8,7 +8,6 @@ import sqlite3
 import sys
 import time
 
-from nerv import __version__
 from nerv import project as projects
 
 AGENT_HELP = 'Run as this member (defaults to $NERV_MEMBER, otherwise "user").'
@@ -554,7 +553,7 @@ def _text_args(parser, name='message'):
 
 def build_parser():
     parser = argparse.ArgumentParser(prog='nerv', description='Run a team of coding agents on one project.')
-    parser.add_argument('--version', action='version', version='nerv ' + __version__)
+    parser.add_argument('--version', action='store_true', help='Show the version and the commit being run')
     parser.add_argument('--root', help='Project directory (default: found from the current directory)')
     parser.add_argument('--as', dest='as_', metavar='MEMBER', help=AGENT_HELP)
     parser.add_argument('--json', action='store_true', help='Machine-readable output')
@@ -711,6 +710,10 @@ def main(argv=None):
         flag = getattr(args, name + '_flag', None)
         if flag is not None:
             setattr(args, name, flag)
+    if args.version:
+        from nerv import version_text
+        print(version_text())
+        return 0
     if not getattr(args, 'func', None):
         parser.print_help()
         return 0

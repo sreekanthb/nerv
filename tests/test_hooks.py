@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from nerv import board, hooks
 from nerv.runtimes import claude
 
@@ -59,3 +61,27 @@ def test_held_prompt_is_flushed_when_idle(project, monkeypatch):
     claude.record_state(project, member, 'idle')
     assert claude.flush(project, member, {'thread': 'x'}) is True
     assert typed == ['status please'] and claude.pending(project, member) == []
+
+
+@pytest.mark.parametrize('operation', ['flush', 'deliver'])
+def test_failed_terminal_send_keeps_held_prompts_for_retry(project, monkeypatch, operation):
+    member = project.members['lead']
+    binding = {'thread': 'x'}
+    claude.keep(project, member, 'shutdown request')
+    claude.record_state(project, member, 'idle')
+    monkeypatch.setattr(claude, '_window_alive', lambda p, m: True)
+
+    def broken(*args):
+        raise OSError('tmux send failed')
+
+    monkeypatch.setattr(claude.tmux, 'send_text', broken)
+    args = (project, member, binding) + (('status request',) if operation == 'deliver' else ())
+    with pytest.raises(OSError, match='tmux send failed'):
+        getattr(claude, operation)(*args)
+    assert claude.pending(project, member) == ['shutdown request']
+
+    sent = []
+    monkeypatch.setattr(claude.tmux, 'send_text', lambda s, w, text: sent.append(text))
+    getattr(claude, operation)(*args)
+    assert len(sent) == 1 and 'shutdown request' in sent[0]
+    assert claude.pending(project, member) == []

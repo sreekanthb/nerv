@@ -175,16 +175,30 @@ def _window_alive(project, member):
     return window is not None and not window['dead']
 
 
+def _send_pending(project, member, binding, prompt=None):
+    # Keep the queue locked until the send succeeds. Failed sends leave it intact,
+    # and a concurrent append cannot be removed with the batch we just delivered.
+    with lock(project, f'{member.id}-pending', wait=5):
+        held = read_json(pending_path(project, member), []) or []
+        texts = [p for p in held if isinstance(p, str) and p != prompt]
+        if prompt is not None:
+            texts.append(prompt)
+        if not texts:
+            return False
+        tmux.send_text(project.session_name(), member.id,
+                       ' '.join(p.replace('\n', ' ') for p in texts))
+        pending_path(project, member).unlink(missing_ok=True)
+        record_state(project, member, 'busy', binding.get('thread'))
+    return True
+
+
 def deliver(project, member, binding, prompt):
     if not _window_alive(project, member):
         raise OSError('Claude Code window is not running; start it with `nerv up`')
     if _state(project, member) == 'busy':
         keep(project, member, prompt)  # handed over by the Stop hook when this turn ends
         return 'held'
-    held = [p for p in take_pending(project, member) if p != prompt]
-    text = ' '.join(p.replace('\n', ' ') for p in [*held, prompt])
-    tmux.send_text(project.session_name(), member.id, text)
-    record_state(project, member, 'busy', binding.get('thread'))
+    _send_pending(project, member, binding, prompt)
 
 
 def flush(project, member, binding):
@@ -195,11 +209,7 @@ def flush(project, member, binding):
         return False
     if not _window_alive(project, member):
         return False
-    held = take_pending(project, member)
-    if held:
-        tmux.send_text(project.session_name(), member.id, ' '.join(p.replace('\n', ' ') for p in held))
-        record_state(project, member, 'busy', binding.get('thread'))
-    return bool(held)
+    return _send_pending(project, member, binding)
 
 
 def inspect(project, member, binding):

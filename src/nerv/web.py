@@ -1,0 +1,199 @@
+"""Local dashboard: team status, task board and chat on 127.0.0.1 only.
+
+The browser can read status and send chats as ``user``; it can never act as a
+member. Requests are checked for a loopback client, an exact Host header and a
+same-origin Origin; chat writes also need a custom header (CSRF guard).
+"""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib import resources
+import ipaddress
+import json
+import re
+import sqlite3
+from urllib.parse import parse_qs, urlsplit
+import uuid
+
+from nerv import board, chat, relay, shutdown, store, tasks
+from nerv.project import read_json
+
+BODY_LIMIT = 65536
+SERVICE = 'nerv-dashboard'
+
+
+def snapshot(project):
+    """Allowlisted fields only: no message bodies, prompts, paths or credentials."""
+    result = {'service': SERVICE, 'project': project.name, 'checked_at': store.now(),
+              'members': [], 'tasks': [], 'relay': relay.status(project)}
+    try:
+        statuses = board.statuses(project)
+        result['tasks'] = tasks.list_tasks(project)
+    except (OSError, ValueError, sqlite3.Error):
+        statuses = {}
+        result['source_status'] = 'degraded'
+    bindings = project.bindings()
+    for member in project.members.values():
+        reported = statuses.get(member.id, {})
+        cache = read_json(project.runtime_dir / (member.id + '.relay.json'), {}) or {}
+        result['members'].append({
+            'id': member.id, 'name': member.name, 'runtime': member.runtime,
+            'session': 'bound' if member.id in bindings else 'none',
+            'state': reported.get('state', 'unknown'), 'task': reported.get('task_id'),
+            'note': reported.get('note', ''), 'reported_at': reported.get('updated_at'),
+            'delivery': {'transport': cache.get('transport'), 'pending': cache.get('pending'),
+                         'checked_at': cache.get('checked_at')}})
+    state = shutdown.read_state(project)
+    if state:
+        result['shutdown'] = {'phase': state.get('phase'), 'requested_at': state.get('requested_at'),
+                              'ready': sorted(state.get('ready', {})), 'members': state.get('members', [])}
+    return result
+
+
+def page():
+    return resources.files('nerv').joinpath('ui/index.html').read_text(encoding='utf-8')
+
+
+def _unique_fields(pairs):
+    value = {}
+    for key, item in pairs:
+        if key in value:
+            raise ValueError('Duplicate JSON field')
+        value[key] = item
+    return value
+
+
+def handler_type(project):
+    members = set(project.members)
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = 'nerv'
+
+        def log_message(self, *args):
+            pass
+
+        def _send(self, status, content, kind):
+            self.send_response(status)
+            self.send_header('Content-Type', kind)
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.send_header('X-Frame-Options', 'DENY')
+            self.send_header('Referrer-Policy', 'no-referrer')
+            self.send_header('Content-Length', str(len(content)))
+            self.end_headers()
+            self.wfile.write(content)
+
+        def _json(self, status, value):
+            self._send(status, json.dumps(value).encode(), 'application/json; charset=utf-8')
+
+        def _allowed(self, write=False):
+            try:
+                if not ipaddress.ip_address(self.client_address[0]).is_loopback:
+                    return False
+                port = self.server.server_address[1]
+                hosts = {f'{h}:{port}' for h in ('127.0.0.1', 'localhost', '[::1]')}
+                host = self.headers.get('Host', '').lower()
+                if len(self.headers.get_all('Host', [])) != 1 or host not in hosts:
+                    return False
+                if self.headers.get('Sec-Fetch-Site', 'same-origin') not in ('same-origin', 'none'):
+                    return False
+                origin = self.headers.get('Origin')
+                if origin is not None and origin != 'http://' + host:
+                    return False
+                return not write or (origin == 'http://' + host and self.headers.get('X-Nerv-Chat') == '1')
+            except (ValueError, AttributeError):
+                return False
+
+        def do_GET(self):
+            path = urlsplit(self.path).path
+            if not self._allowed():
+                self._json(403, {'error': 'The dashboard only serves its own local origin'})
+                return
+            if path == '/':
+                self._send(200, page().encode('utf-8'), 'text/html; charset=utf-8')
+            elif path == '/status.json':
+                self._json(200, snapshot(project))
+            elif path == '/api/chat':
+                self._chat_history()
+            else:
+                self._json(404, {'error': 'Not found'})
+
+        def _chat_history(self):
+            try:
+                query = parse_qs(urlsplit(self.path).query, keep_blank_values=True, max_num_fields=2)
+                if set(query) - {'after', 'limit'} or any(len(v) != 1 for v in query.values()):
+                    raise ValueError()
+                after, limit = query.get('after', [None])[0], query.get('limit', ['100'])[0]
+                if (after is not None and not re.fullmatch(r'[0-9]{1,18}', after)) or \
+                        not re.fullmatch(r'[0-9]{1,3}', limit):
+                    raise ValueError()
+                result = chat.history(project, after=None if after is None else int(after), limit=int(limit))
+            except ValueError:
+                self._json(400, {'error': 'Invalid chat query'})
+                return
+            except (OSError, sqlite3.Error):
+                self._json(503, {'error': 'Board unavailable'})
+                return
+            self._json(200, result)
+
+        def do_POST(self):
+            self.close_connection = True
+            if urlsplit(self.path).path != '/api/chat':
+                self._json(404, {'error': 'Not found'})
+                return
+            if not self._allowed(write=True):
+                self._json(403, {'error': 'Chat requires the local dashboard origin'})
+                return
+            if self.headers.get_content_type() != 'application/json':
+                self._json(415, {'error': 'Use application/json'})
+                return
+            lengths = self.headers.get_all('Content-Length', [])
+            if len(lengths) != 1 or not re.fullmatch(r'[0-9]{1,10}', lengths[0]) \
+                    or self.headers.get('Transfer-Encoding'):
+                self._json(411, {'error': 'Content-Length is required'})
+                return
+            length = int(lengths[0])
+            if length > BODY_LIMIT:
+                self._json(413, {'error': 'Message too large'})
+                return
+            try:
+                self.connection.settimeout(5)
+                body = self.rfile.read(length)
+                value = json.loads(body.decode('utf-8'), object_pairs_hook=_unique_fields)
+                if not isinstance(value, dict) or set(value) - {'to', 'text', 'reply_to', 'client_id'}:
+                    raise ValueError()
+                to = value.get('to')
+                if (not isinstance(to, list) or not to or len(set(to)) != len(to)
+                        or any(not isinstance(x, str) or x not in members for x in to)):
+                    raise ValueError()
+                for field in ('reply_to', 'client_id'):
+                    if value.get(field) is not None and (not isinstance(value[field], str) or
+                                                         not re.fullmatch(r'[A-Za-z0-9._:-]{1,128}', value[field])):
+                        raise ValueError()
+                if value.get('client_id') is not None:
+                    uuid.UUID(value['client_id'])
+                message = chat.send(project, 'user', to, value.get('text'),
+                                    reply_to=value.get('reply_to'), client_id=value.get('client_id'))
+            except TimeoutError:
+                self._json(408, {'error': 'Request timed out'})
+                return
+            except (ValueError, RecursionError, UnicodeError):
+                self._json(400, {'error': 'Invalid chat message'})
+                return
+            except (OSError, sqlite3.Error):
+                self._json(503, {'error': 'Board unavailable'})
+                return
+            self._json(201, {'message': message})
+
+    return Handler
+
+
+def serve(project, port=8765, host='127.0.0.1'):
+    if not ipaddress.ip_address(host).is_loopback:
+        raise ValueError('The dashboard only binds to a loopback address')
+    server = ThreadingHTTPServer((host, port), handler_type(project))
+    print(f'nerv dashboard: http://{host}:{server.server_port}', flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()

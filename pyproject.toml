@@ -1,0 +1,46 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "nerv-agents"
+dynamic = ["version"]
+description = "Run a team of coding agents (Codex, Claude Code, OpenCode) on one project: shared task board, messaging with receipts, and live-session delivery."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [{ name = "Sreekanth" }]
+keywords = ["agents", "multi-agent", "codex", "claude-code", "opencode", "coordination", "mcp", "tmux"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/sreekanthb/nerv"
+Issues = "https://github.com/sreekanthb/nerv/issues"
+
+[project.scripts]
+nerv = "nerv.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.hatch.version]
+path = "src/nerv/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/nerv"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

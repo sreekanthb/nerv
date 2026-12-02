@@ -1,0 +1,209 @@
+import base64
+import hashlib
+import json
+import os
+import shutil
+import socket
+import struct
+import tempfile
+import threading
+import uuid
+
+import pytest
+
+from nerv.runtimes import claude, codex, opencode
+
+THREAD = '00000000-0000-4000-8000-000000000001'
+
+
+def _read_exact(sock, length):
+    data = b''
+    while len(data) < length:
+        chunk = sock.recv(length - len(data))
+        if not chunk:
+            raise EOFError
+        data += chunk
+    return data
+
+
+def _read_frame(sock):
+    first, second = _read_exact(sock, 2)
+    length = second & 127
+    if length == 126:
+        length = struct.unpack('!H', _read_exact(sock, 2))[0]
+    elif length == 127:
+        length = struct.unpack('!Q', _read_exact(sock, 8))[0]
+    mask = _read_exact(sock, 4)
+    payload = _read_exact(sock, length)
+    return bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+
+
+def _frame(value):
+    payload = json.dumps(value).encode()
+    size = bytes([len(payload)]) if len(payload) < 126 else b'\x7e' + struct.pack('!H', len(payload))
+    return bytes([0x81]) + size + payload
+
+
+class FakeAppServer:
+    """Minimal Codex app-server: WebSocket upgrade plus scripted JSON-RPC results."""
+
+    def __init__(self, handlers):
+        self.dir = tempfile.mkdtemp(prefix='nerv-', dir='/tmp')
+        self.path = os.path.join(self.dir, 's.sock')
+        self.handlers, self.calls = handlers, []
+        self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.server.bind(self.path)
+        self.server.listen(4)
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self):
+        while True:
+            try:
+                conn, _ = self.server.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._serve, args=(conn,), daemon=True).start()
+
+    def _serve(self, conn):
+        with conn:
+            request = b''
+            while not request.endswith(b'\r\n\r\n'):
+                request += conn.recv(1)
+            key = [line.split(':', 1)[1].strip() for line in request.decode().split('\r\n')
+                   if line.lower().startswith('sec-websocket-key')][0]
+            accept = base64.b64encode(hashlib.sha1((key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
+                                                   .encode()).digest()).decode()
+            conn.sendall(('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n'
+                          f'Connection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n').encode())
+            try:
+                while True:
+                    message = json.loads(_read_frame(conn))
+                    if 'id' not in message:
+                        continue
+                    self.calls.append((message['method'], message.get('params')))
+                    handler = self.handlers.get(message['method'], lambda p: {})
+                    result = handler(message.get('params'))
+                    reply = ({'id': message['id'], 'error': result['error']} if 'error' in result
+                             else {'id': message['id'], 'result': result})
+                    conn.sendall(_frame(reply))
+            except (EOFError, OSError, ValueError):
+                return
+
+    def close(self):
+        self.server.close()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+
+@pytest.fixture
+def fake_codex(project, monkeypatch):
+    servers = []
+
+    def make(handlers):
+        server = FakeAppServer(handlers)
+        servers.append(server)
+        monkeypatch.setattr(codex, 'socket_path', lambda member: __import__('pathlib').Path(server.path))
+        monkeypatch.setattr(codex, 'ensure_daemon', lambda member: 'existing')
+        return server
+    yield make
+    for server in servers:
+        server.close()
+
+
+def test_codex_provision_creates_and_names_a_thread(project, fake_codex):
+    server = fake_codex({'thread/start': lambda p: {'thread': {'id': THREAD}}})
+    member = project.members['builder']
+    binding = codex.provision(project, member, None)
+    assert binding['thread'] == THREAD and binding['fresh'] is True
+    methods = [m for m, _ in server.calls]
+    assert methods == ['initialize', 'thread/start', 'thread/name/set']
+    start = server.calls[1][1]
+    assert start['cwd'] == str(project.root) and '`builder`' in start['developerInstructions']
+
+
+def test_codex_provision_reuses_a_known_thread(project, fake_codex):
+    server = fake_codex({'thread/read': lambda p: {'thread': {'id': p['threadId'], 'status': {'type': 'idle'}}}})
+    member = project.members['builder']
+    existing = {'runtime': 'codex', 'thread': THREAD, 'remote': codex.remote(member)}
+    binding = codex.provision(project, member, existing)
+    assert binding['fresh'] is False and 'thread/start' not in [m for m, _ in server.calls]
+
+
+def test_codex_inspect_and_interrupt(project, fake_codex):
+    state = {'queued': ['q1'], 'status': 'active'}
+    server = fake_codex({
+        'thread/queue/list': lambda p: {'data': [{'id': i} for i in state['queued']], 'nextCursor': None},
+        'thread/read': lambda p: {'thread': {'id': THREAD, 'status': {'type': state['status']}}},
+        'thread/turns/list': lambda p: {'data': [{'id': 'turn-1', 'status': 'inProgress'}]},
+        'thread/queue/delete': lambda p: state['queued'].remove(p['queuedSubmissionId']) or {'deleted': True},
+        'turn/interrupt': lambda p: state.update(status='idle') or {},
+    })
+    member = project.members['builder']
+    binding = {'runtime': 'codex', 'thread': THREAD, 'remote': 'unix://' + server.path}
+    before = codex.inspect(project, member, binding)
+    assert before['state'] == 'active' and before['active_turn_id'] == 'turn-1'
+    after = codex.interrupt(project, member, binding)
+    assert after['state'] == 'idle'
+    assert ('turn/interrupt', {'threadId': THREAD, 'turnId': 'turn-1'}) in server.calls
+
+
+def test_codex_never_answers_server_requests(project, fake_codex):
+    server = fake_codex({})
+    member = project.members['builder']
+    binding = {'runtime': 'codex', 'thread': THREAD, 'remote': 'unix://' + server.path}
+    with pytest.raises(codex.SessionControlError):
+        codex.inspect(project, member, dict(binding, remote='unix:///nonexistent/x.sock'))
+
+
+def test_codex_launch_and_deliver_commands(project, monkeypatch):
+    member = project.members['builder']
+    binding = {'thread': THREAD, 'remote': 'unix:///tmp/x.sock'}
+    argv, env = codex.launch(project, member, binding, fresh=True)
+    assert argv[:3] == ['codex', 'resume', THREAD] and '--remote' in argv
+    assert env['CODEX_HOME']
+    seen = {}
+    monkeypatch.setattr(codex.subprocess, 'run', lambda cmd, **kw: seen.update(cmd=cmd))
+    codex.deliver(project, member, binding, 'wake up')
+    assert seen['cmd'][:4] == ['codex', 'queue', '--thread', THREAD]
+
+
+def test_claude_session_lifecycle(project, monkeypatch):
+    member = project.members['lead']
+    binding = claude.provision(project, member, None)
+    uuid.UUID(binding['thread'])
+    argv, _ = claude.launch(project, member, binding, fresh=True)
+    assert argv[:3] == ['claude', '--session-id', binding['thread']]
+    argv, _ = claude.launch(project, member, binding, fresh=False)
+    assert argv[1] == '--resume'
+    typed = []
+    monkeypatch.setattr(claude, '_window_alive', lambda p, m: True)
+    monkeypatch.setattr(claude.tmux, 'send_text', lambda s, w, text: typed.append(text))
+    claude.record_state(project, member, 'busy')
+    claude.deliver(project, member, binding, 'wake')
+    assert typed == []  # never type into a busy session
+    claude.record_state(project, member, 'idle')
+    claude.deliver(project, member, binding, 'wake')
+    assert typed == ['wake'] and claude._state(project, member) == 'busy'
+
+
+def test_claude_deliver_fails_without_window(project, monkeypatch):
+    monkeypatch.setattr(claude, '_window_alive', lambda p, m: False)
+    with pytest.raises(OSError):
+        claude.deliver(project, project.members['lead'], {'thread': 'x'}, 'wake')
+
+
+def test_opencode_endpoint_must_be_loopback():
+    assert opencode._endpoint('http://127.0.0.1:4096') == ('127.0.0.1', 4096)
+    for bad in ('http://10.0.0.1:4096', 'https://127.0.0.1:1', 'http://127.0.0.1:1/x', 'http://127.0.0.1'):
+        with pytest.raises(opencode.SessionControlError):
+            opencode._endpoint(bad)
+
+
+def test_opencode_provision_picks_a_session_id(project, monkeypatch):
+    monkeypatch.setattr(opencode, 'ensure_service', lambda cwd, service_file=None: 'http://127.0.0.1:4096')
+    member = project.members['builder']
+    binding = opencode.provision(project, member, None)
+    assert opencode.SESSION_ID.fullmatch(binding['thread']) and binding['fresh']
+    again = opencode.provision(project, member, binding)
+    assert again['thread'] == binding['thread'] and again['fresh'] is False
+    argv, _ = opencode.launch(project, member, again, fresh=False)
+    assert '--session' in argv and argv[-1] == str(project.root)

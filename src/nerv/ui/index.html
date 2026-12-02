@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>nerv</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f7f9;--panel:#fff;--ink:#1d2127;--muted:#5d6670;--line:#dde2e7;--accent:#c4352b;--accent-ink:#fff;--good:#1a7f37;--good-bg:#dafbe1;--warn:#9a6700;--warn-bg:#fff4cf;--bad:#c4352b;--bad-bg:#ffebe9;--info:#0969da;--info-bg:#ddf4ff;--review:#8250df;--review-bg:#fbefff;--chip:#eef1f4}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1114;--panel:#171a1f;--ink:#e6e9ed;--muted:#99a2ad;--line:#2a2f37;--accent:#ff5a4e;--good:#3fb950;--good-bg:#12261a;--warn:#d29922;--warn-bg:#2b2111;--bad:#ff7b72;--bad-bg:#2d1517;--info:#58a6ff;--info-bg:#0f2236;--review:#bc8cff;--review-bg:#231a33;--chip:#222730}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px max(20px,calc((100vw - 1180px)/2));border-bottom:1px solid var(--line);background:var(--panel);position:sticky;top:0;z-index:2}
+.brand{display:flex;align-items:baseline;gap:12px}.logo{font-weight:800;letter-spacing:.18em;color:var(--accent);font-size:18px}.project{font-weight:600}
+nav{display:flex;gap:4px}nav a{color:var(--muted);text-decoration:none;padding:6px 12px;border-radius:6px;font-weight:600;font-size:13px}nav a[aria-current=page]{background:var(--chip);color:var(--ink)}nav a:focus-visible{outline:2px solid var(--info);outline-offset:2px}
+.sync{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:8px}.dot{width:8px;height:8px;border-radius:50%;background:var(--warn)}.dot.ok{background:var(--good)}
+main{max-width:1180px;margin:0 auto;padding:24px 20px 48px}[data-view][hidden]{display:none!important}
+.notice{border:1px solid var(--warn);background:var(--warn-bg);color:var(--warn);padding:10px 14px;border-radius:8px;margin-bottom:16px}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:24px}.metric{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}.metric span{font-size:12px;color:var(--muted)}.metric strong{display:block;font-size:26px;font-variant-numeric:tabular-nums}
+h2{font-size:15px;margin:0 0 12px}.hint{color:var(--muted);font-size:12px;font-weight:400}
+.members{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;margin-bottom:28px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;min-width:0}.card-head{display:flex;gap:10px;align-items:center;margin-bottom:10px}.avatar{width:34px;height:34px;border-radius:8px;display:grid;place-items:center;font-weight:700;font-size:12px;background:var(--chip)}.name{font-weight:650}.sub{font-size:12px;color:var(--muted)}
+dl{margin:10px 0 0;border-top:1px solid var(--line);padding-top:8px;font-size:12px}dl div{display:flex;justify-content:space-between;gap:12px;margin:4px 0}dt{color:var(--muted)}dd{margin:0;text-align:right;overflow-wrap:anywhere}
+.badge{display:inline-block;font-size:11px;font-weight:650;border-radius:20px;padding:2px 9px;background:var(--chip);color:var(--muted);white-space:nowrap}.badge.done,.badge.available{background:var(--good-bg);color:var(--good)}.badge.in_progress,.badge.busy{background:var(--info-bg);color:var(--info)}.badge.blocked{background:var(--warn-bg);color:var(--warn)}.badge.review{background:var(--review-bg);color:var(--review)}.badge.bad{background:var(--bad-bg);color:var(--bad)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}.tools{display:flex;gap:10px;flex-wrap:wrap;padding:12px;border-bottom:1px solid var(--line)}input,select,textarea{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 10px}input[type=search]{flex:1;min-width:180px}
+.table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;min-width:720px}th{text-align:left;font-size:12px;color:var(--muted);font-weight:600;padding:10px 14px;border-bottom:1px solid var(--line)}td{padding:10px 14px;border-bottom:1px solid var(--line);vertical-align:top;font-size:13px}tr:last-child td{border-bottom:0}.id{font-family:ui-monospace,SFMono-Regular,monospace;font-size:12px;color:var(--info);white-space:nowrap}.detail{font-size:12px;color:var(--muted);margin-top:4px;white-space:pre-wrap;overflow-wrap:anywhere}.prio{font-family:ui-monospace,monospace;font-size:12px}.child td:nth-child(2){padding-left:30px}.empty{padding:24px;text-align:center;color:var(--muted)}
+.chat{display:grid;grid-template-columns:220px minmax(0,1fr);gap:12px;height:calc(100vh - 150px);min-height:380px}.rail{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px;overflow:auto}.rail button{width:100%;text-align:left;border:1px solid transparent;background:none;color:var(--ink);font:inherit;padding:8px;border-radius:7px;cursor:pointer;display:block}.rail button[aria-pressed=true]{background:var(--chip);border-color:var(--line)}.rail small{display:block;color:var(--muted);font-size:11px}
+.thread{display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:10px;min-height:0}.timeline{flex:1;overflow:auto;padding:14px}.msg{max-width:85%;border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin-bottom:10px;background:var(--bg)}.msg.mine{margin-left:auto;background:var(--info-bg)}.msg .meta{font-size:11px;color:var(--muted);margin-bottom:2px}.msg .text{white-space:pre-wrap;overflow-wrap:anywhere}
+form{display:flex;gap:8px;padding:10px;border-top:1px solid var(--line)}textarea{flex:1;resize:none;min-height:40px;max-height:160px}button.send{border:0;border-radius:8px;background:var(--accent);color:var(--accent-ink);font-weight:650;padding:0 16px;cursor:pointer}button.send:disabled{opacity:.45;cursor:default}.status-line{font-size:12px;color:var(--muted);padding:0 12px 8px;min-height:18px}
+@media(max-width:760px){header{flex-wrap:wrap}.chat{grid-template-columns:1fr;height:auto}.rail{display:flex;flex-wrap:wrap;gap:4px}.rail button{width:auto}.timeline{min-height:320px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="logo">NERV</span><span class="project" id="project">…</span></div>
+  <nav aria-label="Views"><a href="#team" data-link="team">Team</a><a href="#tasks" data-link="tasks">Tasks</a><a href="#chat" data-link="chat">Chat</a></nav>
+  <div class="sync" role="status" aria-live="polite"><span class="dot" id="dot"></span><span id="sync">Connecting…</span></div>
+</header>
+<main>
+  <div class="notice" id="notice" hidden></div>
+  <section data-view="team">
+    <div class="metrics">
+      <div class="metric"><span>Members</span><strong id="m-members">–</strong></div>
+      <div class="metric"><span>Ready</span><strong id="m-ready">–</strong></div>
+      <div class="metric"><span>In progress</span><strong id="m-active">–</strong></div>
+      <div class="metric"><span>Blocked</span><strong id="m-blocked">–</strong></div>
+      <div class="metric"><span>Done</span><strong id="m-done">–</strong></div>
+      <div class="metric"><span>Relay</span><strong id="m-relay" style="font-size:18px">–</strong></div>
+    </div>
+    <h2>Members <span class="hint">· self-reported status, not live presence</span></h2>
+    <div class="members" id="members"></div>
+  </section>
+  <section data-view="tasks" hidden>
+    <h2>Task board <span class="hint" id="task-count"></span></h2>
+    <div class="panel">
+      <div class="tools">
+        <input type="search" id="q" placeholder="Search ID, title or owner" aria-label="Search tasks">
+        <select id="f-status" aria-label="Status"><option value="open">Open</option><option value="all">All</option><option value="ready">Ready</option><option value="in_progress">In progress</option><option value="blocked">Blocked</option><option value="review">Review</option><option value="proposed">Proposed</option><option value="done">Done</option></select>
+        <select id="f-owner" aria-label="Owner"><option value="all">All owners</option></select>
+      </div>
+      <div class="table-wrap"><table><thead><tr><th>ID</th><th>Task</th><th>Owner</th><th>Status</th><th>Prio</th><th>Updated</th></tr></thead><tbody id="tasks"></tbody></table></div>
+    </div>
+  </section>
+  <section data-view="chat" hidden>
+    <div class="chat">
+      <nav class="rail" id="rail" aria-label="Conversations"></nav>
+      <div class="thread">
+        <div class="timeline" id="timeline" role="log" aria-live="polite"><p class="empty" id="chat-empty">Loading…</p></div>
+        <div class="status-line" id="chat-status"></div>
+        <form id="composer"><label hidden for="text">Message</label><textarea id="text" rows="1" maxlength="8192" placeholder="Message the team…"></textarea><button class="send" id="send" disabled>Send</button></form>
+      </div>
+    </div>
+  </section>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n;};
+const when=v=>{if(!v)return '—';const d=new Date(v);return isNaN(d)?String(v):d.toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});};
+const label=s=>String(s||'unknown').replace('_',' ');
+let data=null,names={};
+function view(){const v=['team','tasks','chat'].includes(location.hash.slice(1))?location.hash.slice(1):'team';document.querySelectorAll('[data-view]').forEach(s=>s.hidden=s.dataset.view!==v);document.querySelectorAll('[data-link]').forEach(a=>a.dataset.link===v?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));}
+addEventListener('hashchange',view);view();
+const who=id=>id==='user'?'You':(names[id]||id);
+function renderMembers(){const host=$('members');host.replaceChildren();for(const m of data.members){const card=el('article',null,'card'),head=el('div',null,'card-head');head.append(el('div',m.name.split(/\s+/).map(w=>w[0]).join('').slice(0,2).toUpperCase(),'avatar'));const t=el('div');t.append(el('div',m.name,'name'),el('div',`${m.id} · ${m.runtime}`,'sub'));head.append(t);card.append(head,el('span',label(m.state),'badge '+m.state));if(m.task||m.note)card.append(el('div',[m.task,m.note].filter(Boolean).join(' — '),'detail'));const dl=el('dl');const row=(k,v)=>{const d=el('div');d.append(el('dt',k),el('dd',v));dl.append(d);};row('Reported',when(m.reported_at));row('Session',m.session);row('Delivery',label(m.delivery?.transport||'idle'));row('Pending',m.delivery?.pending??'—');card.append(dl);host.append(card);}}
+function renderTasks(){const all=data.tasks,q=$('q').value.trim().toLowerCase(),st=$('f-status').value,ow=$('f-owner').value;const owners=[...new Set(all.flatMap(t=>t.assignee.split(',')))].sort();const sel=$('f-owner'),cur=sel.value;if(sel.dataset.sig!==owners.join()){sel.dataset.sig=owners.join();sel.replaceChildren(el('option','All owners'));sel.firstChild.value='all';for(const o of owners){const op=el('option',who(o));op.value=o;sel.append(op);}sel.value=owners.includes(cur)?cur:'all';}
+const match=t=>(st==='all'||(st==='open'?t.status!=='done':t.status===st))&&(ow==='all'||t.assignee.split(',').includes(ow))&&[t.id,t.title,t.assignee].some(x=>String(x).toLowerCase().includes(q));
+const rows=all.filter(match),ids=new Set(rows.map(t=>t.id)),body=$('tasks');body.replaceChildren();$('task-count').textContent=`· ${rows.length} of ${all.length}`;
+const ordered=[];for(const t of rows.filter(t=>!t.parent_id||!ids.has(t.parent_id))){ordered.push([t,false]);for(const c of rows.filter(c=>c.parent_id===t.id))ordered.push([c,true]);}
+for(const [t,child]of ordered){const tr=el('tr',null,child?'child':'');const title=el('td');title.append(el('div',t.title));const extra=[];if(t.blocked_by.length)extra.push('Waiting on '+t.blocked_by.join(', '));else if(t.depends_on.length)extra.push('Depends on '+t.depends_on.join(', '));if(t.next_action)extra.push(t.next_action);if(extra.length)title.append(el('div',extra.join('\n'),'detail'));const s=el('td');s.append(el('span',label(t.status),'badge '+t.status));tr.append(el('td',t.id,'id'),title,el('td',t.assignee.split(',').map(who).join(', ')),s,el('td','P'+t.priority,'prio'),el('td',when(t.updated_at)));body.append(tr);}
+if(!ordered.length){const tr=el('tr'),td=el('td',all.length?'No tasks match these filters.':'No tasks yet. Add one with `nerv task add`.','empty');td.colSpan=6;tr.append(td);body.append(tr);}}
+function render(){$('project').textContent=data.project;document.title='nerv · '+data.project;names=Object.fromEntries(data.members.map(m=>[m.id,m.name]));$('m-members').textContent=data.members.length;const c=s=>data.tasks.filter(t=>t.status===s).length;$('m-ready').textContent=c('ready');$('m-active').textContent=c('in_progress');$('m-blocked').textContent=c('blocked');$('m-done').textContent=c('done');$('m-relay').textContent=label(data.relay?.state);renderMembers();renderTasks();renderRail();
+const notes=[];if(data.source_status==='degraded')notes.push('The board could not be read; data may be incomplete.');if(data.shutdown&&data.shutdown.phase==='draining')notes.push(`Shutdown in progress: ${data.shutdown.ready.length} of ${data.shutdown.members.length} members ready.`);if(data.relay&&data.relay.state==='stopped')notes.push('The relay is not running, so members will not be woken for new messages. Start it with `nerv up` or `nerv relay`.');$('notice').hidden=!notes.length;$('notice').textContent=notes.join(' ');}
+async function refresh(){try{const r=await fetch('/status.json',{cache:'no-store'});if(!r.ok)throw new Error();data=await r.json();render();$('dot').className='dot ok';$('sync').textContent='Updated '+when(data.checked_at);}catch(e){$('dot').className='dot';$('sync').textContent='Dashboard unreachable — retrying';}finally{setTimeout(refresh,3000);}}
+['q','f-status','f-owner'].forEach(id=>$(id).addEventListener(id==='q'?'input':'change',()=>data&&renderTasks()));
+// Chat: one team room, plus a private thread per member.
+const chats=new Map();let cursor=null,thread='team',sending=false,intent=null;
+function threadOf(m,depth=0){if(m.reply_to&&chats.has(m.reply_to)&&depth<20)return threadOf(chats.get(m.reply_to),depth+1);const people=[...new Set([m.sender,...m.to].filter(x=>x!=='user'))].sort();const withUser=m.sender==='user'||m.to.includes('user');if(withUser)return people.length===1?people[0]:'team';return people.length===2?'pair:'+people.join('+'):'team';}
+function renderRail(){if(!data)return;const rail=$('rail'),sig=JSON.stringify([data.members.map(m=>[m.id,m.state]),thread,[...new Set([...chats.values()].map(threadOf))]]);if(rail.dataset.sig===sig)return;rail.dataset.sig=sig;rail.replaceChildren();const items=[['team','Team','Everyone']].concat(data.members.map(m=>[m.id,m.name,label(m.state)]));for(const t of new Set([...chats.values()].map(threadOf)))if(t.startsWith('pair:'))items.push([t,t.slice(5).split('+').map(who).join(' · '),'Between members']);for(const [id,name,sub]of items){const b=el('button');b.type='button';b.setAttribute('aria-pressed',String(id===thread));b.append(el('span',name),el('small',sub));b.onclick=()=>{thread=id;renderRail();filter();};rail.append(b);}filter();}
+function filter(){let n=0;for(const m of chats.values()){const show=threadOf(m)===thread;m.node.hidden=!show;if(show)n++;}$('chat-empty').hidden=n>0||!chats.size;if(chats.size&&!n){$('chat-empty').hidden=false;$('chat-empty').textContent='No messages in this conversation yet.';}$('send').disabled=sending||!$('text').value.trim()||thread.startsWith('pair:');$('text').placeholder=thread==='team'?'Message the team…':thread.startsWith('pair:')?'Read-only: a conversation between members':'Message '+who(thread)+'…';}
+function add(list){const tl=$('timeline'),bottom=tl.scrollHeight-tl.clientHeight-tl.scrollTop<40;for(const m of list){if(chats.has(m.id))continue;const node=el('div',null,'msg'+(m.sender==='user'?' mine':''));node.append(el('div',`${who(m.sender)} → ${m.to.map(who).join(', ')} · ${when(m.created_at)}`,'meta'),el('div',m.body,'text'));tl.append(node);m.node=node;chats.set(m.id,m);}if(chats.size)$('chat-empty').hidden=true;renderRail();filter();if(bottom)tl.scrollTop=tl.scrollHeight;}
+async function poll(){try{const r=await fetch('/api/chat'+(cursor===null?'':'?after='+cursor),{cache:'no-store'});if(!r.ok)throw new Error();const d=await r.json();add(d.messages);cursor=d.cursor;if(!chats.size)$('chat-empty').textContent='No messages yet.';}catch(e){$('chat-status').textContent='Chat unavailable — retrying.';}finally{setTimeout(poll,2500);}}
+async function send(ev){ev.preventDefault();const text=$('text').value;if(!text.trim()||sending||!data)return;const to=thread==='team'?data.members.map(m=>m.id):[thread];if(!intent||intent.text!==text||intent.thread!==thread)intent={text,thread,id:crypto.randomUUID()};sending=true;filter();$('chat-status').textContent='Sending…';try{const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json','X-Nerv-Chat':'1'},body:JSON.stringify({to,text,client_id:intent.id})});if(!r.ok)throw new Error((await r.json()).error||'Send failed');add([(await r.json()).message]);if($('text').value===text)$('text').value='';intent=null;$('chat-status').textContent='Saved. Members are woken by the relay; replies appear here.';}catch(e){$('chat-status').textContent='Not sent: '+e.message+'. Your draft is kept.';}finally{sending=false;filter();}}
+$('composer').addEventListener('submit',send);$('text').addEventListener('input',filter);$('text').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send(e);}});
+refresh();poll();
+</script>
+</body>
+</html>

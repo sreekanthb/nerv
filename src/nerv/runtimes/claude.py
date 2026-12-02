@@ -20,7 +20,7 @@ import subprocess
 import time
 import uuid
 
-from nerv import prompts, tmux
+from nerv import delivery, prompts, tmux
 from nerv.project import atomic_json, lock, nerv_command, read_json
 
 NAME = 'claude'
@@ -209,7 +209,9 @@ def flush(project, member, binding):
         return False
     if not _window_alive(project, member):
         return False
-    return _send_pending(project, member, binding)
+    return delivery.attempt(project, member.id,
+                            lambda: _send_pending(project, member, binding),
+                            max_attempts=int(project.delivery['max_attempts']))
 
 
 def inspect(project, member, binding):

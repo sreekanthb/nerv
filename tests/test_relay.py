@@ -1,6 +1,7 @@
 import pytest
 
 from nerv import board, delivery, relay, shutdown
+from nerv.runtimes import claude
 
 
 @pytest.fixture
@@ -86,3 +87,43 @@ def test_run_once_writes_health(bound):
     relay.run(bound, once=True, quiet=True)
     health = relay.status(bound)
     assert health['checked_at'] and health['running'] is False
+
+
+@pytest.mark.parametrize('reason', delivery.STOPS)
+def test_held_prompts_wait_until_member_is_resumed(project, monkeypatch, reason):
+    member = project.members['lead']
+    binding = {'runtime': 'claude', 'thread': 'x'}
+    claude.keep(project, member, 'shutdown request')
+    claude.record_state(project, member, 'idle')
+    delivery.change(project, member.id, reason)
+    sent = []
+    monkeypatch.setattr(claude, '_window_alive', lambda p, m: True)
+    monkeypatch.setattr(claude.tmux, 'send_text', lambda s, w, text: sent.append(text))
+
+    relay.reconcile(project, member.id, binding, 1000)
+    assert sent == [] and claude.pending(project, member) == ['shutdown request']
+    assert delivery.read(project, member.id)['blocked'] == reason
+
+    delivery.change(project, member.id)
+    relay.reconcile(project, member.id, binding, 1001)
+    assert sent == ['shutdown request'] and claude.pending(project, member) == []
+
+
+def test_held_send_failures_use_the_persistent_retry_budget(project, monkeypatch):
+    member = project.members['lead']
+    binding = {'runtime': 'claude', 'thread': 'x'}
+    claude.keep(project, member, 'shutdown request')
+    claude.record_state(project, member, 'idle')
+    monkeypatch.setattr(claude, '_window_alive', lambda p, m: True)
+    attempts = []
+
+    def broken(*args):
+        attempts.append(1)
+        raise OSError('connection refused')
+
+    monkeypatch.setattr(claude.tmux, 'send_text', broken)
+    for tick in (1000, 1010, 1020):
+        relay.reconcile(project, member.id, binding, tick)
+    assert len(attempts) == 2
+    assert delivery.read(project, member.id)['blocked'] == 'connection_exhausted'
+    assert claude.pending(project, member) == ['shutdown request']

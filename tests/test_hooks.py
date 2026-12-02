@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from nerv import board, hooks
+from nerv import board, delivery, hooks
 from nerv.runtimes import claude
 
 
@@ -85,3 +85,20 @@ def test_failed_terminal_send_keeps_held_prompts_for_retry(project, monkeypatch,
     getattr(claude, operation)(*args)
     assert len(sent) == 1 and 'shutdown request' in sent[0]
     assert claude.pending(project, member) == []
+
+
+@pytest.mark.parametrize('reason', delivery.STOPS)
+def test_stop_hook_preserves_pending_work_until_explicit_resume(project, reason):
+    member = project.members['lead']
+    claude.keep(project, member, 'shutdown request')
+    board.send(project, 'builder', member.id, 'More work')
+    delivery.change(project, member.id, reason)
+    payload = {'hook_event_name': 'Stop'}
+
+    assert hooks.handle(project, payload, member.id) is None
+    assert claude.pending(project, member) == ['shutdown request']
+    assert len(board.inbox(project, member.id)) == 1
+
+    delivery.change(project, member.id)
+    output = hooks.handle(project, payload, member.id)
+    assert output['decision'] == 'block' and 'shutdown request' in output['reason']

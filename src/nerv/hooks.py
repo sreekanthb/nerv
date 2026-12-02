@@ -7,7 +7,8 @@ import json
 import os
 import sys
 
-from nerv import board, prompts
+from nerv import board, delivery, prompts
+from nerv.project import lock
 from nerv.runtimes import claude
 
 
@@ -30,15 +31,19 @@ def handle(project, payload, member_id=None):
             context += f' You have {len(notes)} unread nerv item(s); check your inbox first.'
         return {'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': context}}
     if event == 'Stop':
-        # Prompts nerv held while this turn ran (status or shutdown requests) are
-        # handed over exactly once, so they never loop.
-        reasons = claude.take_pending(project, member)
-        if notes and not payload.get('stop_hook_active'):
-            reasons.append(prompts.wake(project, member, notes))
-        if reasons:
-            claude.record_state(project, member, 'busy', session)
-            return {'decision': 'block', 'reason': '\n\n'.join(reasons)}
-        claude.record_state(project, member, 'idle', session)
+        # Use the transport's lock order (delivery, then pending) so a persisted
+        # stop cannot race with consuming held prompts or continuing the turn.
+        with lock(project, 'delivery-' + member.id, wait=5):
+            if delivery.read(project, member.id).get('blocked'):
+                claude.record_state(project, member, 'idle', session)
+                return None
+            reasons = claude.take_pending(project, member)
+            if notes and not payload.get('stop_hook_active'):
+                reasons.append(prompts.wake(project, member, notes))
+            if reasons:
+                claude.record_state(project, member, 'busy', session)
+                return {'decision': 'block', 'reason': '\n\n'.join(reasons)}
+            claude.record_state(project, member, 'idle', session)
     return None
 
 

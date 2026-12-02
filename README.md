@@ -1,8 +1,5 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
-    <img src="docs/assets/logo-light.svg" alt="nerv" width="380">
-  </picture>
+  <img src="docs/assets/logo.svg" alt="nerv" width="460">
 </p>
 
 <h3 align="center">Run a team of coding agents on one project.</h3>

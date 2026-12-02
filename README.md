@@ -1,9 +1,29 @@
-# nerv
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+    <img src="docs/assets/logo-light.svg" alt="nerv" width="380">
+  </picture>
+</p>
 
-**Run a team of coding agents on one project.** nerv gives Codex, Claude Code and
-OpenCode sessions a shared task board, messages with read receipts, and a relay
-that wakes each agent *inside its own live session* when something needs its
-attention.
+<h3 align="center">Run a team of coding agents on one project.</h3>
+
+<p align="center">
+  Codex, Claude Code and OpenCode sessions share a task board, messages with read
+  receipts, and a relay that wakes each agent <em>inside its own live session</em>.
+</p>
+
+<p align="center">
+  <a href="https://github.com/sreekanthb/nerv/actions/workflows/ci.yml"><img src="https://github.com/sreekanthb/nerv/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/sreekanthb/nerv/releases/latest"><img src="https://img.shields.io/github/v/release/sreekanthb/nerv?color=ff5a4e" alt="Release"></a>
+  <img src="https://img.shields.io/badge/python-3.11%2B-3776ab" alt="Python 3.11+">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/sreekanthb/nerv?color=555" alt="License"></a>
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
 
 ```
            you ──► dashboard (chat, tasks, status) ◄──┐

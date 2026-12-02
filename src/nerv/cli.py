@@ -303,18 +303,18 @@ def cmd_hook(ctx):
 def cmd_sessions(ctx):
     p = ctx.project
     action = ctx.args.action
-    if action == 'forget':
+    if action in ('forget', 'attach'):
         member = p.member(ctx.args.member)
         from nerv import tmux
         window = tmux.windows(p.session_name()).get(member.id) if tmux.available() else None
         if window and not window['dead']:
             raise ValueError(f'{member.id} is running in the console; close its window first')
+    if action == 'forget':
         p.save_binding(member.id, None)
         print(f'Forgot the session for {member.id}; `nerv up` will start a new conversation.')
         return
     if action == 'attach':
         from nerv import runtimes
-        member = p.member(ctx.args.member)
         binding = runtimes.get(member.runtime).attach(p, member, ctx.args.session)
         p.save_binding(member.id, binding)
         print(f"{member.id} is now bound to {member.runtime} session {binding['thread']}. "

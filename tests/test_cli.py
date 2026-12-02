@@ -1,6 +1,9 @@
 import json
 
-from nerv import cli, scaffold
+import pytest
+
+from nerv import cli, scaffold, tmux
+from nerv.runtimes import codex
 
 
 def run(capsys, *argv):
@@ -71,3 +74,29 @@ def test_init_is_idempotent_and_keeps_agents_md(tmp_path, monkeypatch):
     assert text.startswith('# Existing rules') and text.count('nerv:begin') == 1
     assert created == []
     assert (tmp_path / 'CLAUDE.md').read_text() == '@AGENTS.md\n'
+
+
+@pytest.mark.parametrize('action', ['attach', 'forget'])
+def test_running_member_keeps_its_session_binding(project, capsys, monkeypatch, action):
+    original = {'runtime': 'codex', 'thread': '00000000-0000-4000-8000-000000000001'}
+    replacement = dict(original, thread='00000000-0000-4000-8000-000000000002')
+    project.save_binding('builder', original)
+    monkeypatch.setattr(tmux, 'available', lambda: True)
+    monkeypatch.setattr(tmux, 'windows', lambda s: {'builder': {'dead': False}})
+    monkeypatch.setattr(codex, 'attach', lambda *args: replacement)
+    args = ('sessions', action, 'builder') + ((replacement['thread'],) if action == 'attach' else ())
+
+    code, _, error = run(capsys, '--root', str(project.root), *args)
+    assert code == 1 and 'close its window' in error
+    assert project.bindings()['builder'] == original
+
+
+def test_stopped_member_can_attach_a_validated_session(project, capsys, monkeypatch):
+    replacement = {'runtime': 'codex', 'thread': '00000000-0000-4000-8000-000000000002'}
+    monkeypatch.setattr(tmux, 'available', lambda: True)
+    monkeypatch.setattr(tmux, 'windows', lambda s: {'builder': {'dead': True}})
+    monkeypatch.setattr(codex, 'attach', lambda *args: replacement)
+
+    code, _, _ = run(capsys, '--root', str(project.root), 'sessions', 'attach',
+                     'builder', replacement['thread'])
+    assert code == 0 and project.bindings()['builder'] == replacement

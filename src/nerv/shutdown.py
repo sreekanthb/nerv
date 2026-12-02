@@ -191,12 +191,16 @@ def finish(project, *, force=False):
             except (OSError, ValueError) as error:
                 interrupted[member] = 'failed: ' + type(error).__name__
     session = project.session_name()
+    tabs = set()
     if tmux.available():
+        from nerv import console as views  # console imports this module
+        tabs = views.view_ttys(project)
         # Grouped sessions opened for Ghostty tabs share the windows; close them too.
         for name in tmux.sessions():
             if name == session or name.startswith(session + '-'):
                 tmux.kill_session(name)
         time.sleep(0.2)
+        views.close_ghostty_tabs(tabs)
     console = read_json(project.runtime_dir / 'console.json', {}) or {}
     left = verify_stopped(project, console.get('port'))
     with lock(project, 'shutdown', wait=5):

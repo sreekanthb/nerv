@@ -27,6 +27,12 @@ First public release.
   console stopped
 - Per-member working directories (`cwd`) and named `[groups]`
 - `nerv refresh` restarts only the relay and dashboard
+- Interactive `nerv init`: asks for the project and each member one by one,
+  including the Codex account folder, working directory and role template (`peer`
+  for a team of equals), then optional groups
+- Ghostty tabs by default on macOS, with tmux hidden underneath; `nerv attach`
+  reuses open tabs, and `nerv down` closes them
+- A new Codex account folder counts as logged out, so `nerv up` asks for the login
 - Local dashboard with team status, task board, and team/group/member chat
 - MCP server exposing the board as agent tools
 

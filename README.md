@@ -40,7 +40,7 @@ attention.
 - macOS or Linux, Python 3.11+, and [tmux](https://github.com/tmux/tmux)
 - At least one agent CLI: [Codex](https://github.com/openai/codex),
   [Claude Code](https://claude.com/claude-code) or [OpenCode](https://opencode.ai) 2.x
-- Optional: [Ghostty](https://ghostty.org) 1.3+ to open members as native tabs
+- Optional: [Ghostty](https://ghostty.org) 1.3+ on macOS: the team opens as Ghostty tabs
 
 ## Install
 
@@ -54,14 +54,27 @@ uv tool install git+https://github.com/sreekanthb/nerv
 
 ```sh
 cd my-project
-nerv init --member lead=claude --member builder=codex --member reviewer=codex
-# edit .nerv/nerv.toml and .nerv/roles/*.md to describe your team
+nerv init            # asks for the project and each member, one by one
 nerv doctor          # checks CLIs, logins, tmux and the board
-nerv up              # logs in where needed, starts every member, the relay and the dashboard, then attaches
+nerv up              # logs in where needed, starts the team, relay and dashboard, then shows them
 ```
 
-Each `--member ID=RUNTIME` adds one agent. The ids `lead`, `builder` and `reviewer`
-come with starter role files. Any other id gets a blank role for you to fill in.
+`nerv init` asks for each member's id, runtime (it lists the agent CLIs it found),
+Codex account folder, working directory and role template:
+- `peer`: equal engineer
+- `lead`, `builder`, `reviewer`
+- `blank`
+
+After that it asks for optional groups, then shows a summary before writing
+anything. For scripts, pass members directly; this never prompts:
+
+```sh
+nerv init --member lead=claude --member builder=codex --member reviewer=codex
+nerv init --no-input   # the default lead/builder/reviewer team
+```
+
+The ids `lead`, `builder` and `reviewer` come with starter role files. With
+`--member`, any other id gets a blank role for you to fill in.
 
 **A team of equals.** nerv has no built-in hierarchy. Roles are only the text in
 `.nerv/roles/`. For peers that all architect, build and review whatever they are
@@ -107,9 +120,19 @@ runtime = "codex"
 codex_home = "~/.codex-2"   # nerv up asks you to log in here the first time
 ```
 
-`nerv up` opens a tmux session with one window per member (`Ctrl-b w` to switch
-and `Ctrl-b d` to detach), plus `relay` and `dashboard` windows. The dashboard runs at
-<http://127.0.0.1:8765>.
+On macOS with Ghostty, `nerv up` opens one Ghostty window with a tab per member,
+plus `relay` and `dashboard` tabs. tmux still runs underneath, but stays out of
+sight:
+- no status bar and no `Ctrl-b` prefix,
+- mouse scrolling,
+- tab titles follow the member names.
+
+Closing a tab never stops an agent, and `nerv attach` reopens or focuses the tabs.
+`nerv down` closes them.
+
+Elsewhere, for example on Linux or over SSH, `nerv up` attaches a plain tmux client
+(`Ctrl-b w` to switch, `Ctrl-b d` to detach). Choose with `--terminal ghostty|tmux`,
+or set `NERV_TERMINAL`. The dashboard runs at <http://127.0.0.1:8765>.
 
 Give the team work from your own shell or the dashboard:
 
@@ -134,8 +157,8 @@ Use `nerv down --status` to inspect the saved shutdown state.
 
 Re-running `nerv up` resumes the same sessions, so the agents keep their context.
 Members that are already running are asked for a fresh status report instead of
-being restarted. `nerv up --terminal ghostty` reuses tabs that are already open
-and only adds the missing ones. `nerv up` refuses to start while a shutdown is
+being restarted. Ghostty tabs that are already open are reused; only missing ones
+are added. `nerv up` refuses to start while a shutdown is
 still in progress; finish it with `nerv down`, or cancel it with `nerv down --cancel`.
 
 ### Sessions

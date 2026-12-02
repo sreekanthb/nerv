@@ -17,7 +17,11 @@ def project(tmp_path, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_real_logins(monkeypatch):
-    """Never call the real agent CLIs for login checks in tests."""
+    """Never call the real agent CLIs for login checks in tests. Returns the real
+    functions for tests that exercise them without running a CLI."""
     from nerv.runtimes import claude, codex, opencode
+    real = {}
     for adapter in (claude, codex, opencode):
+        real[adapter.NAME] = adapter.logged_in
         monkeypatch.setattr(adapter, 'logged_in', lambda member: None)
+    return real

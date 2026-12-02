@@ -2,8 +2,10 @@
 relay and the dashboard. Re-running ``up`` repairs what is missing and never
 restarts a member session that is still running."""
 import os
+from pathlib import Path
 import shlex
 import subprocess
+import sys
 import time
 from urllib.request import urlopen
 
@@ -174,13 +176,14 @@ def refresh(project, *, port=None, check_only=False, log=print):
     return result
 
 
-def attach(project, *, terminal='tmux'):
+def attach(project, *, terminal='auto'):
     session = project.session_name()
     if not tmux.has_session(session):
         raise ValueError('No console is running for this project; start it with `nerv up`')
+    if terminal == 'auto':
+        terminal = default_terminal()
     if terminal == 'ghostty':
-        open_ghostty(project)
-        return
+        return open_ghostty(project)
     if terminal == 'none':
         return
     operation = 'switch-client' if os.environ.get('TMUX') else 'attach-session'
@@ -214,6 +217,33 @@ def _osascript(script):
         raise ValueError('Ghostty scripting failed (requires Ghostty 1.3+ with AppleScript '
                          'enabled): ' + result.stderr.strip()[:200])
     return result.stdout
+
+
+# tmux stays underneath but out of sight in Ghostty tabs: no status bar, no prefix
+# key, mouse scrolling, and the tab title follows the member's window name.
+HIDDEN_UI = (('status', 'off'), ('mouse', 'on'), ('prefix', 'None'), ('prefix2', 'None'),
+             ('set-titles', 'on'), ('set-titles-string', '#W'))
+
+
+def view_command(session, view, window):
+    """Shell command for one Ghostty tab: attach a grouped view session with tmux hidden."""
+    argv = [*tmux.base(absolute=True), 'new-session', '-A', '-s', view, '-t', session]
+    for option, value in HIDDEN_UI:
+        argv += [';', 'set-option', option, value]
+    argv += [';', 'select-window', '-t', window]
+    return shlex.join(argv)
+
+
+def ghostty_available():
+    """macOS with Ghostty installed, and not over SSH (tabs would open on the Mac's screen)."""
+    if sys.platform != 'darwin' or os.environ.get('SSH_CONNECTION'):
+        return False
+    return any(Path(base, 'Ghostty.app').exists()
+               for base in ('/Applications', Path.home() / 'Applications'))
+
+
+def default_terminal():
+    return 'ghostty' if ghostty_available() else 'tmux'
 
 
 def _view_ttys(view):
@@ -257,8 +287,7 @@ def open_ghostty(project, focus=None):
         lines.append(f'    set w to first window whose id is {_applescript_text(window_id)}')
     for index, name in enumerate(missing):
         view = f'{session}-{name}'
-        command = (f'{shlex.join(tmux.base())} new-session -A -s {shlex.quote(view)} -t {shlex.quote(session)} '
-                   f'\\; select-window -t {shlex.quote(name)}')
+        command = view_command(session, view, name)
         create = ('set w to new window with configuration cfg' if index == 0 and not existing
                   else 'new tab in w with configuration cfg')
         lines += ['    set cfg to new surface configuration',
@@ -275,3 +304,45 @@ def open_ghostty(project, focus=None):
     lines.append('end tell')
     _osascript('\n'.join(lines) + '\n')
     return {'reused': sorted(existing), 'opened': missing}
+
+
+def view_ttys(project):
+    """ttys of every Ghostty tab (or other client) attached to this project's views."""
+    session = project.session_name()
+    found = set()
+    for name in tmux.sessions():
+        if name.startswith(session + '-'):
+            found |= _view_ttys(name)
+    return found
+
+
+def close_ghostty_tabs(ttys):
+    """Close the Ghostty tabs showing these ttys. Call after tmux has stopped, so
+    Ghostty does not ask to confirm closing a running process."""
+    if not ttys or not ghostty_available():
+        return 0
+    wanted = '{' + ', '.join(_applescript_text(t) for t in sorted(ttys)) + '}'
+    # Collect ids first: tab references are positional and shift as tabs close.
+    script = f"""if application "Ghostty" is not running then return 0
+tell application "Ghostty"
+    set targets to {{}}
+    repeat with w in windows
+        repeat with t in tabs of w
+            repeat with x in terminals of t
+                if (tty of x) is in {wanted} then set end of targets to {{id of w, id of t}}
+            end repeat
+        end repeat
+    end repeat
+    repeat with pair in targets
+        try
+            set w to first window whose id is (item 1 of pair)
+            close tab (first tab of w whose id is (item 2 of pair))
+        end try
+    end repeat
+    return count of targets
+end tell
+"""
+    try:
+        return int(_osascript(script).strip() or 0)
+    except (ValueError, OSError, subprocess.SubprocessError):
+        return 0  # tabs left open are cosmetic; the console itself is already stopped

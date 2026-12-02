@@ -65,6 +65,8 @@ def _env(member):
 
 def logged_in(member):
     """True/False from `codex login status`; None if it cannot tell."""
+    if not home(member).is_dir():
+        return False  # a new account folder: Codex itself refuses to start until it exists
     try:
         result = subprocess.run(['codex', 'login', 'status'], env=_env(member), capture_output=True,
                                 text=True, stdin=subprocess.DEVNULL, timeout=20)
@@ -76,6 +78,7 @@ def logged_in(member):
 
 
 def login_command(member):
+    home(member).mkdir(mode=0o700, parents=True, exist_ok=True)
     return ['codex', 'login'], _env(member)
 
 

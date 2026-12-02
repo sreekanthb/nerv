@@ -1,6 +1,7 @@
 """``nerv init``: create .nerv/ in a project without touching anything else
 except a small, clearly delimited block in AGENTS.md (and CLAUDE.md)."""
 from importlib import resources
+import json
 from pathlib import Path
 import re
 
@@ -24,38 +25,63 @@ def _template(name):
     return resources.files('nerv').joinpath('templates', name).read_text(encoding='utf-8')
 
 
+def _q(value):
+    """A TOML basic string (JSON escaping is a valid subset)."""
+    return json.dumps(value, ensure_ascii=False)
+
+
+def validate_id(ident, taken=()):
+    ident = (ident or '').strip().lower()
+    if not MEMBER_ID.fullmatch(ident) or ident in RESERVED:
+        raise ValueError(f'Invalid member id {ident!r}: use lowercase letters, digits and dashes '
+                         f'(not {", ".join(sorted(RESERVED))})')
+    if ident in taken:
+        raise ValueError('Duplicate member id ' + ident)
+    return ident
+
+
 def parse_members(values):
-    """'lead=claude' entries -> [(id, runtime)], validated."""
+    """'lead=claude' entries -> [{'id', 'runtime'}], validated."""
     team = []
     for value in values or ():
         ident, sep, runtime = value.partition('=')
-        ident, runtime = ident.strip().lower(), runtime.strip().lower()
+        runtime = runtime.strip().lower()
         if not sep or runtime not in RUNTIMES:
             raise ValueError(f'Use --member id=runtime with runtime in {", ".join(RUNTIMES)}: {value!r}')
-        if not MEMBER_ID.fullmatch(ident) or ident in RESERVED:
-            raise ValueError(f'Invalid member id {ident!r}')
-        if ident in dict(team):
-            raise ValueError('Duplicate member id ' + ident)
-        team.append((ident, runtime))
-    return team or list(DEFAULT_TEAM)
+        team.append({'id': validate_id(ident, [m['id'] for m in team]), 'runtime': runtime})
+    return team or [{'id': i, 'runtime': r} for i, r in DEFAULT_TEAM]
 
 
-def config_text(name, team):
+def config_text(name, team, groups=None):
+    """``team``: [{'id', 'runtime', optional 'codex_home', 'cwd'}]; ``groups``: {name: [ids]}."""
     lines = ['# nerv project configuration. Docs: https://github.com/sreekanthb/nerv', '',
-             '[project]', f'name = "{name}"',
+             '[project]', f'name = {_q(name)}',
              '# steward = "lead"   # optional: the member allowed to archive tasks', '']
-    for ident, runtime in team:
-        lines += [f'[members.{ident}]', f'name = "{ident.replace("-", " ").title()}"',
+    for spec in team:
+        ident, runtime = spec['id'], spec['runtime']
+        lines += [f'[members.{ident}]', f'name = {_q(spec.get("name") or ident.replace("-", " ").title())}',
                   f'runtime = "{runtime}"', f'role = "roles/{ident}.md"']
         if runtime == 'codex':
-            lines.append('# codex_home = "~/.codex-' + ident + '"   # separate Codex account or profile')
-        lines.append('# cwd = "../' + ident + '"   # working directory (a worktree, another repo); default: project root')
+            if spec.get('codex_home'):
+                lines.append(f'codex_home = {_q(spec["codex_home"])}   # this member\'s Codex account')
+            else:
+                lines.append('# codex_home = "~/.codex-' + ident + '"   # separate Codex account or profile')
+        if spec.get('cwd'):
+            lines.append(f'cwd = {_q(spec["cwd"])}   # working directory')
+        else:
+            lines.append('# cwd = "../' + ident + '"   # working directory (a worktree, another repo); default: project root')
         lines.append('# args = []   # extra CLI arguments, e.g. a model flag')
         lines.append('')
-    lines += ['# Named groups work like `all` for a subset: `nerv send --to product ...`,',
-              '# and each gets its own conversation in the dashboard.',
-              '# [groups]', '# product = ["' + '", "'.join(i for i, _ in team[:2]) + '"]', '',
-              '[delivery]', '# max_attempts = 2       # wake-ups per notification before giving up',
+    if groups:
+        lines += ['# Groups work like `all` for a subset: `nerv send --to <group> ...`,',
+                  '# and each gets its own conversation in the dashboard.', '[groups]']
+        lines += [f'{g} = [{", ".join(_q(m) for m in ms)}]' for g, ms in groups.items()]
+        lines.append('')
+    else:
+        lines += ['# Named groups work like `all` for a subset: `nerv send --to product ...`,',
+                  '# and each gets its own conversation in the dashboard.',
+                  '# [groups]', '# product = [' + ', '.join(_q(m['id']) for m in team[:2]) + ']', '']
+    lines += ['[delivery]', '# max_attempts = 2       # wake-ups per notification before giving up',
               '# receipt_timeout = 60    # seconds to wait for a read before re-waking', '']
     return '\n'.join(lines)
 
@@ -73,20 +99,23 @@ def _upsert_block(path, block):
     return False
 
 
-def init(root, *, name=None, members=None):
+def init(root, *, name=None, members=None, team=None, groups=None):
+    """Create .nerv/. ``members`` are 'id=runtime' strings; ``team`` is the richer
+    form from the interactive setup ([{'id', 'runtime', 'codex_home', 'cwd', 'template'}])."""
     root = Path(root).resolve()
     if not root.is_dir():
         raise ValueError(f'{root} is not a directory')
     nerv_dir = root / NERV_DIR
     config = nerv_dir / CONFIG_NAME
     created = []
-    team = parse_members(members)
+    team = team or parse_members(members)
+    templates = {spec['id']: spec.get('template') for spec in team}
     if config.exists():
-        if members:
+        if members or groups:
             raise ValueError(f'{config} already exists; edit it to change members')
     else:
         nerv_dir.mkdir(exist_ok=True)
-        config.write_text(config_text(name or root.name, team), encoding='utf-8')
+        config.write_text(config_text(name or root.name, team, groups), encoding='utf-8')
         created.append(str(config.relative_to(root)))
     project = projects.load(root)
     for path, content in (
@@ -101,10 +130,12 @@ def init(root, *, name=None, members=None):
         path = member.role_path(project)
         if not path.exists():
             path.parent.mkdir(parents=True, exist_ok=True)
+            template = templates.get(member.id) or member.id
             try:
-                content = _template(f'roles/{member.id}.md')
+                content = _template(f'roles/{template}.md')
             except FileNotFoundError:
-                content = _template('roles/member.md').replace('{name}', member.id)
+                content = _template('roles/member.md')
+            content = content.replace('{name}', member.id)
             path.write_text(content, encoding='utf-8')
             created.append(str(path.relative_to(root)))
     if _upsert_block(root / 'AGENTS.md', AGENTS_BLOCK):

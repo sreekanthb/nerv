@@ -101,8 +101,19 @@ class Context:
 
 def cmd_init(ctx):
     from nerv import scaffold
-    project, created = scaffold.init(Path(ctx.args.root or os.getcwd()), name=ctx.args.name,
-                                     members=ctx.args.member)
+    root = Path(ctx.args.root or os.getcwd()).resolve()
+    interactive = (not ctx.args.member and not ctx.args.no_input and not ctx.args.json
+                   and sys.stdin.isatty() and not (root / projects.NERV_DIR / projects.CONFIG_NAME).exists())
+    if interactive:
+        from nerv import wizard
+        try:
+            name, team, groups = wizard.run(root)
+        except KeyboardInterrupt:
+            print('\nCancelled; nothing was created.')
+            return
+        project, created = scaffold.init(root, name=ctx.args.name or name, team=team, groups=groups)
+    else:
+        project, created = scaffold.init(root, name=ctx.args.name, members=ctx.args.member)
     if ctx.args.json:
         ctx.output({'root': str(project.root), 'created': created})
         return
@@ -110,7 +121,7 @@ def cmd_init(ctx):
     for item in created:
         print('  + ' + item)
     print('Members: ' + ', '.join(f'{m.id} ({m.runtime})' for m in project.members.values()))
-    print('Next: edit .nerv/nerv.toml and .nerv/roles/*, run `nerv doctor`, then `nerv up`.')
+    print('Next: review .nerv/roles/*.md, run `nerv doctor`, then `nerv up`.')
 
 
 def cmd_doctor(ctx):
@@ -163,12 +174,27 @@ def cmd_up(ctx):
         skip = accounts.ensure(ctx.project, members, interactive=sys.stdin.isatty())
     console.up(ctx.project, port=ctx.args.port, only=only, skip=skip)
     attach = ctx.args.attach if ctx.args.attach is not None else sys.stdout.isatty()
-    if ctx.args.terminal == 'ghostty':
-        console.open_ghostty(ctx.project)
-    elif attach:
-        console.attach(ctx.project)
-    else:
-        print(f'Attach any time with `nerv attach` (tmux session {ctx.project.session_name()}).')
+    if not attach:
+        print(f'Open it any time with `nerv attach` (tmux session {ctx.project.session_name()}).')
+        return
+    _show(console, ctx)
+
+
+def _terminal(ctx):
+    value = ctx.args.terminal or os.environ.get('NERV_TERMINAL') or 'auto'
+    if value not in ('auto', 'ghostty', 'tmux'):
+        raise ValueError('NERV_TERMINAL must be auto, ghostty or tmux')
+    return value
+
+
+def _show(console, ctx):
+    result = console.attach(ctx.project, terminal=_terminal(ctx))
+    if result is not None:  # Ghostty tabs; tmux attach replaces this process
+        opened, reused = result['opened'], result['reused']
+        print('Ghostty: ' + '; '.join(part for part in (
+            'opened ' + ', '.join(opened) if opened else '',
+            'already open ' + ', '.join(reused) if reused else '') if part) +
+            '. Closing a tab never stops an agent; `nerv attach` reopens them.')
 
 
 def cmd_login(ctx):
@@ -188,7 +214,7 @@ def cmd_login(ctx):
 
 def cmd_attach(ctx):
     from nerv import console
-    console.attach(ctx.project, terminal=ctx.args.terminal)
+    _show(console, ctx)
 
 
 def cmd_down(ctx):
@@ -542,13 +568,18 @@ def build_parser():
     p = add('init', cmd_init, 'Create .nerv/ (config, protocol, roles, board) in this project')
     p.add_argument('--name', help='Project name (default: directory name)')
     p.add_argument('--member', action='append', metavar='ID=RUNTIME',
-                   help='Team member, e.g. --member lead=claude --member builder=codex (repeatable)')
+                   help='Team member, e.g. --member lead=claude --member builder=codex (repeatable). '
+                        'Without --member, init asks for members one by one.')
+    p.add_argument('--no-input', action='store_true',
+                   help='Never prompt; use --member or the default team')
     add('doctor', cmd_doctor, 'Check the installation, runtimes and sessions')
     p = add('up', cmd_up, 'Start (or repair) the team console: members, relay and dashboard')
     p.add_argument('--port', type=int, default=8765, help='Dashboard port (default 8765)')
     p.add_argument('--only', metavar='IDS', help='Comma-separated members to start')
     p.add_argument('--no-login', action='store_true', help='Do not check or prompt for logins')
-    p.add_argument('--terminal', choices=('tmux', 'ghostty'), default='tmux')
+    p.add_argument('--terminal', choices=('auto', 'ghostty', 'tmux'),
+                   help='Where to show the team: Ghostty tabs (default on macOS with Ghostty), '
+                        'or a tmux client. Also settable with NERV_TERMINAL.')
     group = p.add_mutually_exclusive_group()
     group.add_argument('--attach', dest='attach', action='store_true', default=None)
     group.add_argument('--no-attach', dest='attach', action='store_false')
@@ -556,7 +587,9 @@ def build_parser():
     p.add_argument('members', nargs='*', help='Only these members (default: all)')
     p.add_argument('--check', action='store_true', help='Only show login status')
     p = add('attach', cmd_attach, 'Open the running console')
-    p.add_argument('--terminal', choices=('tmux', 'ghostty'), default='tmux')
+    p.add_argument('--terminal', choices=('auto', 'ghostty', 'tmux'),
+                   help='Where to show the team: Ghostty tabs (default on macOS with Ghostty), '
+                        'or a tmux client. Also settable with NERV_TERMINAL.')
     p = add('down', cmd_down, 'Safely stop the team (members finish and hand off first)')
     p.add_argument('--force', action='store_true', help='Interrupt running turns and stop now')
     p.add_argument('--wait', type=float, default=0, metavar='SECONDS', help='Wait for members to be ready')

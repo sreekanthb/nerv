@@ -125,3 +125,17 @@ def test_port_probe_requires_evidence_of_closure(project, monkeypatch, error, cl
     monkeypatch.setattr(socket, 'create_connection', failed_probe)
     monkeypatch.setattr(shutdown, 'urlopen', failed_probe, raising=False)
     assert bool(shutdown.verify_stopped(project, port=8765, timeout=0)) is not closed
+
+
+def test_down_closes_ghostty_tabs_after_tmux_stops(running, monkeypatch):
+    project, _, _ = running
+    events = []
+    session = project.session_name()
+    monkeypatch.setattr(tmux, 'sessions', lambda: [session, session + '-builder'])
+    monkeypatch.setattr(console, 'view_ttys', lambda p: events.append('read ttys') or {'/dev/ttys9'})
+    monkeypatch.setattr(tmux, 'kill_session', lambda name: events.append('kill ' + name))
+    monkeypatch.setattr(console, 'close_ghostty_tabs', lambda ttys: events.append(('close', ttys)))
+    monkeypatch.setattr(shutdown, 'verify_stopped', lambda *a: [])
+    shutdown.finish(project, force=True)
+    assert events == ['read ttys', 'kill ' + session, 'kill ' + session + '-builder',
+                      ('close', {'/dev/ttys9'})]

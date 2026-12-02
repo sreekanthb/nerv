@@ -16,9 +16,12 @@ def available():
     return shutil.which('tmux') is not None
 
 
-def base():
+def base(absolute=False):
+    """tmux argv prefix. ``absolute`` for commands run by other programs (Ghostty
+    tabs start with a minimal PATH that usually lacks Homebrew)."""
+    program = (shutil.which('tmux') or 'tmux') if absolute else 'tmux'
     socket = os.environ.get('NERV_TMUX_SOCKET')
-    return ['tmux', '-L', socket] if socket else ['tmux']
+    return [program, '-L', socket] if socket else [program]
 
 
 def run(*args, check=True):

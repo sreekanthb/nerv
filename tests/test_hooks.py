@@ -3,6 +3,7 @@ import json
 import pytest
 
 from nerv import board, delivery, hooks
+from nerv.project import atomic_json
 from nerv.runtimes import claude
 
 
@@ -102,3 +103,14 @@ def test_stop_hook_preserves_pending_work_until_explicit_resume(project, reason)
     delivery.change(project, member.id)
     output = hooks.handle(project, payload, member.id)
     assert output['decision'] == 'block' and 'shutdown request' in output['reason']
+
+
+@pytest.mark.parametrize('phase', ['forcing', 'stopping', 'stop_failed', 'stopped'])
+def test_stop_hook_does_not_restart_work_while_console_closes(project, phase):
+    member = project.members['lead']
+    claude.keep(project, member, 'held request')
+    board.send(project, 'builder', member.id, 'More work')
+    atomic_json(project.runtime_dir / 'shutdown.json', {'phase': phase})
+
+    assert hooks.handle(project, {'hook_event_name': 'Stop'}, member.id) is None
+    assert claude.pending(project, member) == ['held request']

@@ -206,15 +206,16 @@ def cmd_down(ctx):
     def stopped(s, how):
         print(f'Console stopped{how}.' + (' Interrupted: ' + ', '.join(
             f'{k}={v}' for k, v in s.get('interrupted', {}).items()) if s.get('interrupted') else ''))
-        if s.get('still_running'):
-            print('Warning: still running after stop: ' + ', '.join(s['still_running']) +
-                  '. Check `tmux ls` and the dashboard port.')
 
     if ctx.args.force:
         state = shutdown.finish(p, force=True)
         ctx.output(state, lambda s: stopped(s, ' (forced)'))
         return
     state = shutdown.read_state(p)
+    if state and state['phase'] == 'stop_failed':
+        state = shutdown.finish(p)
+        ctx.output(state, lambda s: stopped(s, ' after retrying cleanup'))
+        return
     if not state or state['phase'] != 'draining':
         state = shutdown.request(p)
         print(f"Shutdown {state['id']}: asked {len(state['members'])} member(s) to finish and hand off.")

@@ -1,3 +1,7 @@
+from contextlib import nullcontext
+import socket
+from urllib.error import HTTPError
+
 import pytest
 
 from nerv import console, shutdown, tmux
@@ -70,3 +74,54 @@ def test_ghostty_reuses_tabs_attached_to_views(monkeypatch):
     terminals = [('w1', 't1', '/dev/ttys000'), ('w1', 't2', '/dev/ttys004')]
     existing, missing = console.ghostty_plan(['lead', 'builder'], 'nerv-x', terminals)
     assert existing == {'builder': ('w1', 't2')} and missing == ['lead']
+
+
+def test_failed_cleanup_does_not_mark_console_stopped(running, monkeypatch):
+    project, _, _ = running
+    state = shutdown.request(project)
+    for member in state['members']:
+        shutdown.ready(project, member, state['id'])
+    left = ['relay']
+    monkeypatch.setattr(shutdown, 'verify_stopped', lambda *args: list(left))
+
+    with pytest.raises(OSError, match='relay'):
+        shutdown.finish(project)
+    failed = shutdown.read_state(project)
+    assert failed['phase'] == 'stop_failed' and failed['still_running'] == ['relay']
+    assert 'stopped_at' not in failed
+    with pytest.raises(ValueError, match='in progress'):
+        shutdown.clear(project)
+
+    left.clear()
+    done = shutdown.finish(project)
+    assert done['id'] == state['id'] and done['phase'] == 'stopped'
+    assert done['still_running'] == [] and done['stopped_at']
+
+
+def test_shutdown_checks_listener_even_when_http_status_fails(project, monkeypatch):
+    monkeypatch.setattr(tmux, 'available', lambda: False)
+    monkeypatch.setattr(shutdown, 'lock_held', lambda *args: False)
+    monkeypatch.setattr(socket, 'create_connection', lambda *args, **kwargs: nullcontext())
+
+    def failed_status(*args, **kwargs):
+        raise HTTPError('http://127.0.0.1:8765/status.json', 500, 'still listening', {}, None)
+
+    monkeypatch.setattr(shutdown, 'urlopen', failed_status, raising=False)
+    assert shutdown.verify_stopped(project, port=8765, timeout=0)
+
+
+@pytest.mark.parametrize('error, closed', [
+    (ConnectionRefusedError('closed'), True),
+    (TimeoutError('probe timed out'), False),
+    (PermissionError('probe denied'), False),
+])
+def test_port_probe_requires_evidence_of_closure(project, monkeypatch, error, closed):
+    monkeypatch.setattr(tmux, 'available', lambda: False)
+    monkeypatch.setattr(shutdown, 'lock_held', lambda *args: False)
+
+    def failed_probe(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(socket, 'create_connection', failed_probe)
+    monkeypatch.setattr(shutdown, 'urlopen', failed_probe, raising=False)
+    assert bool(shutdown.verify_stopped(project, port=8765, timeout=0)) is not closed

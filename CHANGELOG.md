@@ -29,3 +29,11 @@ First public release.
 - `nerv refresh` restarts only the relay and dashboard
 - Local dashboard with team status, task board, and team/group/member chat
 - MCP server exposing the board as agent tools
+
+### Fixes (2026-12-02)
+
+- Held prompts survive failed terminal sends and honor persistent delivery stops
+  and retry limits, preventing lost requests and unwanted wake-ups
+- Session attachment refuses to change bindings beneath a running member console
+- Failed shutdown cleanup stays paused and can be retried with `nerv down`;
+  listener checks require evidence that the dashboard port closed

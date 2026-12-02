@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from nerv import cli, scaffold, tmux
+from nerv import cli, scaffold, shutdown, tmux
 from nerv.runtimes import codex
 
 
@@ -100,3 +100,21 @@ def test_stopped_member_can_attach_a_validated_session(project, capsys, monkeypa
     code, _, _ = run(capsys, '--root', str(project.root), 'sessions', 'attach',
                      'builder', replacement['thread'])
     assert code == 0 and project.bindings()['builder'] == replacement
+
+
+def test_down_reports_failed_cleanup_and_retries_the_same_request(project, capsys, monkeypatch):
+    monkeypatch.setattr(tmux, 'available', lambda: False)
+    left = ['dashboard on port 8765']
+    monkeypatch.setattr(shutdown, 'verify_stopped', lambda *args: list(left))
+    args = ('--root', str(project.root), 'down')
+
+    code, out, error = run(capsys, *args, '--force')
+    assert code == 1 and 'Console stopped' not in out and '8765' in error
+    failed = shutdown.read_state(project)
+    assert failed['phase'] == 'stop_failed'
+
+    left.clear()
+    code, out, error = run(capsys, *args)
+    assert code == 0 and 'Console stopped' in out and not error
+    done = shutdown.read_state(project)
+    assert done['id'] == failed['id'] and done['phase'] == 'stopped'

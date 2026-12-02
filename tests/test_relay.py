@@ -1,6 +1,7 @@
 import pytest
 
 from nerv import board, delivery, relay, shutdown
+from nerv.project import atomic_json
 from nerv.runtimes import claude
 
 
@@ -127,3 +128,33 @@ def test_held_send_failures_use_the_persistent_retry_budget(project, monkeypatch
     assert len(attempts) == 2
     assert delivery.read(project, member.id)['blocked'] == 'connection_exhausted'
     assert claude.pending(project, member) == ['shutdown request']
+
+
+@pytest.mark.parametrize('phase', ['forcing', 'stopping', 'stop_failed', 'stopped'])
+def test_closing_console_does_not_flush_held_prompts(project, monkeypatch, phase):
+    member = project.members['lead']
+    binding = {'runtime': 'claude', 'thread': 'x'}
+    claude.keep(project, member, 'held request')
+    claude.record_state(project, member, 'idle')
+    atomic_json(project.runtime_dir / 'shutdown.json', {'phase': phase})
+    monkeypatch.setattr(claude, '_window_alive', lambda p, m: True)
+    sent = []
+    monkeypatch.setattr(claude.tmux, 'send_text', lambda s, w, text: sent.append(text))
+
+    result = relay.reconcile(project, member.id, binding, 1000)
+    assert result['transport'] == 'paused' and sent == []
+    assert claude.pending(project, member) == ['held request']
+
+
+def test_draining_console_can_deliver_held_shutdown_prompt(project, monkeypatch):
+    member = project.members['lead']
+    binding = {'runtime': 'claude', 'thread': 'x'}
+    claude.keep(project, member, 'shutdown request')
+    claude.record_state(project, member, 'idle')
+    atomic_json(project.runtime_dir / 'shutdown.json', {'phase': 'draining'})
+    monkeypatch.setattr(claude, '_window_alive', lambda p, m: True)
+    sent = []
+    monkeypatch.setattr(claude.tmux, 'send_text', lambda s, w, text: sent.append(text))
+
+    relay.reconcile(project, member.id, binding, 1000)
+    assert sent == ['shutdown request'] and claude.pending(project, member) == []

@@ -127,6 +127,11 @@ nerv down            # members finish, hand off and confirm; add --wait 300 to w
 nerv down --force    # interrupt running turns and stop now
 ```
 
+If local cleanup fails, `nerv down` exits with an error and keeps the shutdown
+paused. Inspect the reported services and retry `nerv down`; it reuses the same
+request and its safe or forced mode. `nerv up` stays blocked until cleanup succeeds.
+Use `nerv down --status` to inspect the saved shutdown state.
+
 Re-running `nerv up` resumes the same sessions, so the agents keep their context.
 Members that are already running are asked for a fresh status report instead of
 being restarted. `nerv up --terminal ghostty` reuses tabs that are already open
@@ -145,6 +150,8 @@ nerv sessions attach lead 3f2c…-uuid            # a Claude Code session id
 nerv sessions attach org ses_…                  # an OpenCode session
 nerv sessions forget builder                    # next `nerv up` starts a new conversation
 ```
+
+Close the member's running console window before attaching or forgetting its session.
 
 If a bound session cannot be found, for example because it was deleted, the
 member's `codex_home` changed, or its `cwd` moved, `nerv up` does not start that

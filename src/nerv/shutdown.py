@@ -5,15 +5,15 @@ to wrap up and run ``nerv ready <id>``. Only that member can record its own
 readiness. ``finish`` closes the console once everyone is ready, or at once
 with ``force`` (which interrupts running turns first).
 """
+import socket
 import time
 import uuid
-from urllib.request import urlopen
 
 from nerv import delivery, prompts, runtimes, store, tmux
 from nerv.project import atomic_json, lock, lock_held, read_json
 
-PAUSED = ('draining', 'forcing', 'stopping', 'stopped')
-ACTIVE = ('draining', 'forcing', 'stopping')
+PAUSED = ('draining', 'forcing', 'stopping', 'stop_failed', 'stopped')
+ACTIVE = ('draining', 'forcing', 'stopping', 'stop_failed')
 
 
 def _path(project):
@@ -30,6 +30,12 @@ def paused(project):
     return bool(state and state['phase'] in PAUSED)
 
 
+def held_delivery_paused(project):
+    """A safe drain may still deliver its handoff prompt; closure must not wake agents."""
+    state = read_state(project)
+    return bool(state and state['phase'] in PAUSED and state['phase'] != 'draining')
+
+
 def clear(project):
     """Called by ``nerv up``: a new console starts with ordinary delivery.
 
@@ -37,6 +43,9 @@ def clear(project):
     with lock(project, 'shutdown', wait=5):
         state = read_state(project)
         if state and state['phase'] in ACTIVE:
+            if state['phase'] == 'stop_failed':
+                raise ValueError(f"Shutdown {state['id']} is in progress: cleanup failed. "
+                                 'Retry `nerv down` before `nerv up`.')
             raise ValueError(f"Shutdown {state['id']} is in progress ({state['phase']}). Finish it with "
                              '`nerv down`, or cancel it with `nerv down --cancel`, before `nerv up`.')
         _path(project).unlink(missing_ok=True)
@@ -145,10 +154,12 @@ def verify_stopped(project, port=None, timeout=5):
             left.append('relay')
         if port:
             try:
-                with urlopen(f'http://127.0.0.1:{port}/status.json', timeout=0.5):
+                with socket.create_connection(('127.0.0.1', port), timeout=0.5):
                     left.append(f'dashboard on port {port}')
-            except OSError:
+            except ConnectionRefusedError:
                 pass
+            except OSError as error:
+                left.append(f'dashboard port {port} unverified ({type(error).__name__})')
         if not left or time.monotonic() >= deadline:
             return left
         time.sleep(0.2)
@@ -159,7 +170,8 @@ def finish(project, *, force=False):
     with lock(project, 'shutdown', wait=5):
         state = read_state(project) or {'id': 'SD-' + uuid.uuid4().hex[:8], 'members': [],
                                         'ready': {}, 'requested_at': store.now()}
-        if not force and state.get('phase') == 'draining':
+        force = force or state.get('mode') == 'force'
+        if not force and state.get('phase') in ('draining', 'stop_failed'):
             if not all_ready(state):
                 waiting = sorted(set(state['members']) - set(state['ready']))
                 raise ValueError('Still waiting for: ' + ', '.join(waiting) + ' (use --force to stop now)')
@@ -168,6 +180,7 @@ def finish(project, *, force=False):
                 raise ValueError('Ready, but not settled yet: ' + '; '.join(
                     f'{m} {why}' for m, why in sorted(busy.items())) + ' (use --force to stop now)')
         state['phase'] = 'forcing' if force else 'stopping'
+        state['mode'] = 'force' if force else 'safe'
         atomic_json(_path(project), state)
     interrupted = {}
     if force:
@@ -187,9 +200,17 @@ def finish(project, *, force=False):
     console = read_json(project.runtime_dir / 'console.json', {}) or {}
     left = verify_stopped(project, console.get('port'))
     with lock(project, 'shutdown', wait=5):
-        state['phase'] = 'stopped'
-        state['stopped_at'] = store.now()
+        if left:
+            state['phase'] = 'stop_failed'
+            state['stop_failed_at'] = store.now()
+            state.pop('stopped_at', None)
+        else:
+            state['phase'] = 'stopped'
+            state['stopped_at'] = store.now()
+            state.pop('stop_failed_at', None)
         state['interrupted'] = interrupted
         state['still_running'] = left
         atomic_json(_path(project), state)
+    if left:
+        raise OSError('Console cleanup incomplete: ' + ', '.join(left) + '. Retry `nerv down`.')
     return state

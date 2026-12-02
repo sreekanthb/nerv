@@ -7,7 +7,7 @@ import json
 import os
 import sys
 
-from nerv import board, delivery, prompts
+from nerv import board, delivery, prompts, shutdown
 from nerv.project import lock
 from nerv.runtimes import claude
 
@@ -34,7 +34,8 @@ def handle(project, payload, member_id=None):
         # Use the transport's lock order (delivery, then pending) so a persisted
         # stop cannot race with consuming held prompts or continuing the turn.
         with lock(project, 'delivery-' + member.id, wait=5):
-            if delivery.read(project, member.id).get('blocked'):
+            if (delivery.read(project, member.id).get('blocked')
+                    or shutdown.held_delivery_paused(project)):
                 claude.record_state(project, member, 'idle', session)
                 return None
             reasons = claude.take_pending(project, member)

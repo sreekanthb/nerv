@@ -28,11 +28,34 @@ def test_stop_blocks_once_while_items_are_unread(project):
     assert hooks.handle(project, {'hook_event_name': 'Stop', 'stop_hook_active': True}, 'lead') is None
 
 
-def test_install_hooks_merges_existing_settings(project):
-    path = project.root / '.claude' / 'settings.json'
-    settings = json.loads(path.read_text())
-    assert {'SessionStart', 'UserPromptSubmit', 'Stop'} <= set(settings['hooks'])
-    settings['permissions'] = {'allow': ['Bash(ls)']}
-    path.write_text(json.dumps(settings))
-    assert claude.install_hooks(project, 'nerv') is False  # idempotent
-    assert json.loads(path.read_text())['permissions'] == {'allow': ['Bash(ls)']}
+def test_hooks_are_passed_at_launch_not_written_to_the_repo(project):
+    member = project.members['lead']
+    binding = claude.provision(project, member, None)
+    argv, _ = claude.launch(project, member, binding, fresh=True)
+    settings_file = argv[argv.index('--settings') + 1]
+    hooks = json.loads(open(settings_file).read())['hooks']
+    assert {'SessionStart', 'UserPromptSubmit', 'Stop'} == set(hooks)
+    assert '--root' in hooks['Stop'][0]['hooks'][0]['command']
+    assert not (project.root / '.claude').exists()
+
+
+def test_prompt_sent_while_busy_is_held_and_handed_over_once(project, monkeypatch):
+    member = project.members['lead']
+    monkeypatch.setattr(claude, '_window_alive', lambda p, m: True)
+    claude.record_state(project, member, 'busy')
+    assert claude.deliver(project, member, {'thread': 'x'}, 'SHUTDOWN SD-1') == 'held'
+    assert claude.inspect(project, member, {})['queued_ids']  # not settled while held
+    first = hooks.handle(project, {'hook_event_name': 'Stop', 'stop_hook_active': True}, 'lead')
+    assert first['decision'] == 'block' and 'SHUTDOWN SD-1' in first['reason']
+    assert hooks.handle(project, {'hook_event_name': 'Stop', 'stop_hook_active': True}, 'lead') is None
+
+
+def test_held_prompt_is_flushed_when_idle(project, monkeypatch):
+    member = project.members['lead']
+    typed = []
+    monkeypatch.setattr(claude, '_window_alive', lambda p, m: True)
+    monkeypatch.setattr(claude.tmux, 'send_text', lambda s, w, text: typed.append(text))
+    claude.keep(project, member, 'status please')
+    claude.record_state(project, member, 'idle')
+    assert claude.flush(project, member, {'thread': 'x'}) is True
+    assert typed == ['status please'] and claude.pending(project, member) == []

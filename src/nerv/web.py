@@ -23,7 +23,8 @@ SERVICE = 'nerv-dashboard'
 def snapshot(project):
     """Allowlisted fields only: no message bodies, prompts, paths or credentials."""
     result = {'service': SERVICE, 'project': project.name, 'checked_at': store.now(),
-              'members': [], 'tasks': [], 'relay': relay.status(project)}
+              'members': [], 'tasks': [], 'relay': relay.status(project),
+              'groups': [{'id': g, 'members': ms} for g, ms in project.groups.items()]}
     try:
         statuses = board.statuses(project)
         result['tasks'] = tasks.list_tasks(project)

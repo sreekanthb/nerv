@@ -102,7 +102,7 @@ class Context:
 def cmd_init(ctx):
     from nerv import scaffold
     project, created = scaffold.init(Path(ctx.args.root or os.getcwd()), name=ctx.args.name,
-                                     members=ctx.args.member, claude_hooks=not ctx.args.no_hooks)
+                                     members=ctx.args.member)
     if ctx.args.json:
         ctx.output({'root': str(project.root), 'created': created})
         return
@@ -120,6 +120,8 @@ def cmd_doctor(ctx):
               'problems': console.check(p), 'relay': relay.status(p)['state'],
               'members': {}}
     bindings = p.bindings()
+    from nerv import accounts
+    logins = accounts.status(p)
     for member in p.members.values():
         info = {'runtime': member.runtime, 'session': bindings.get(member.id, {}).get('thread')}
         try:
@@ -128,6 +130,9 @@ def cmd_doctor(ctx):
             info['delivery'] = str(error)
         role = member.role_path(p)
         info['role'] = 'ok' if role is None or role.exists() else f'missing {role.relative_to(p.root)}'
+        info['login'] = {True: 'ok', False: 'logged out', None: 'unchecked'}[logins.get(member.id)]
+        if logins.get(member.id) is False:
+            report['problems'].setdefault(member.id, []).append('logged out (run `nerv login`)')
         report['members'][member.id] = info
     if ctx.args.json:
         ctx.output(report)
@@ -141,7 +146,7 @@ def cmd_doctor(ctx):
             print(f'  ! {name}: {problem}')
     for ident, info in report['members'].items():
         print(f"  {ident:<16} {info['runtime']:<9} session={info['session'] or 'not created yet'} "
-              f"delivery={info['delivery']} role={info['role']}")
+              f"login={info['login']} delivery={info['delivery']} role={info['role']}")
     print('Ready for `nerv up`.' if ok else 'Fix the problems above, then run `nerv up`.')
 
 
@@ -151,7 +156,12 @@ def cmd_up(ctx):
     if only:
         for name in only:
             ctx.project.member(name)
-    console.up(ctx.project, port=ctx.args.port, only=only)
+    skip = set()
+    if not ctx.args.no_login:
+        from nerv import accounts
+        members = [m for m in ctx.project.members.values() if not only or m.id in only]
+        skip = accounts.ensure(ctx.project, members, interactive=sys.stdin.isatty())
+    console.up(ctx.project, port=ctx.args.port, only=only, skip=skip)
     attach = ctx.args.attach if ctx.args.attach is not None else sys.stdout.isatty()
     if ctx.args.terminal == 'ghostty':
         console.open_ghostty(ctx.project)
@@ -159,6 +169,21 @@ def cmd_up(ctx):
         console.attach(ctx.project)
     else:
         print(f'Attach any time with `nerv attach` (tmux session {ctx.project.session_name()}).')
+
+
+def cmd_login(ctx):
+    from nerv import accounts
+    p = ctx.project
+    members = [p.member(i) for i in ctx.args.members] if ctx.args.members else None
+    if ctx.args.check:
+        state = accounts.status(p, members)
+        words = {True: 'logged in', False: 'LOGGED OUT', None: 'not checked'}
+        ctx.output(state, lambda s: [print(f'{k:<16} {words[v]}') for k, v in s.items()])
+        return
+    missing = accounts.ensure(p, members, interactive=sys.stdin.isatty())
+    if missing:
+        raise ValueError('Still logged out: ' + ', '.join(sorted(missing)))
+    print('All checked accounts are logged in.')
 
 
 def cmd_attach(ctx):
@@ -178,11 +203,16 @@ def cmd_down(ctx):
                                           f"{s['id']} {s['phase']}: ready {sorted(s.get('ready', {}))} "
                                           f"of {s.get('members')}"))
         return
+    def stopped(s, how):
+        print(f'Console stopped{how}.' + (' Interrupted: ' + ', '.join(
+            f'{k}={v}' for k, v in s.get('interrupted', {}).items()) if s.get('interrupted') else ''))
+        if s.get('still_running'):
+            print('Warning: still running after stop: ' + ', '.join(s['still_running']) +
+                  '. Check `tmux ls` and the dashboard port.')
+
     if ctx.args.force:
         state = shutdown.finish(p, force=True)
-        ctx.output(state, lambda s: print('Stopped (forced). Interrupted: ' +
-                                          (', '.join(f'{k}={v}' for k, v in s.get('interrupted', {}).items())
-                                           or 'none')))
+        ctx.output(state, lambda s: stopped(s, ' (forced)'))
         return
     state = shutdown.read_state(p)
     if not state or state['phase'] != 'draining':
@@ -194,13 +224,19 @@ def cmd_down(ctx):
     while True:
         state = shutdown.read_state(p)
         if shutdown.all_ready(state):
-            shutdown.finish(p)
-            print('All members ready. Console stopped.')
-            return
+            try:
+                state = shutdown.finish(p)
+            except ValueError as error:  # ready, but a session is still working or has queued input
+                waiting_on = str(error)
+            else:
+                stopped(state, ': every member confirmed and was idle')
+                return
+        else:
+            waiting_on = 'Waiting for: ' + ', '.join(sorted(set(state['members']) - set(state['ready'])))
         if time.monotonic() >= deadline:
-            waiting = sorted(set(state['members']) - set(state['ready']))
-            print('Waiting for: ' + ', '.join(waiting) + '. Run `nerv down` again to finish once they are '
-                  'ready, `nerv down --force` to stop now, or `nerv down --cancel`.')
+            print(waiting_on.removesuffix(' (use --force to stop now)') + '. Run `nerv down` again to '
+                  'finish, `nerv down --wait 300` to wait, `nerv down --force` to stop now, or '
+                  '`nerv down --cancel`.')
             return
         time.sleep(2)
 
@@ -231,6 +267,14 @@ def cmd_status(ctx):
     ctx.output(snap, human)
 
 
+def cmd_refresh(ctx):
+    from nerv import console
+    result = console.refresh(ctx.project, port=ctx.args.port, check_only=ctx.args.check)
+    ctx.output(result, lambda r: print(
+        ('Would ' if ctx.args.check else 'Refreshed: ') + ', '.join(f'{v} {k}' for k, v in r['windows'].items()) +
+        f" (dashboard http://127.0.0.1:{r['port']}). Agent windows untouched."))
+
+
 def cmd_relay(ctx):
     from nerv import relay
     relay.main(ctx.project, once=ctx.args.once)
@@ -258,10 +302,23 @@ def cmd_hook(ctx):
 
 def cmd_sessions(ctx):
     p = ctx.project
-    if ctx.args.forget:
-        p.member(ctx.args.forget)
-        p.save_binding(ctx.args.forget, None)
-        print(f'Forgot the session for {ctx.args.forget}; `nerv up` will create a new one.')
+    action = ctx.args.action
+    if action == 'forget':
+        member = p.member(ctx.args.member)
+        from nerv import tmux
+        window = tmux.windows(p.session_name()).get(member.id) if tmux.available() else None
+        if window and not window['dead']:
+            raise ValueError(f'{member.id} is running in the console; close its window first')
+        p.save_binding(member.id, None)
+        print(f'Forgot the session for {member.id}; `nerv up` will start a new conversation.')
+        return
+    if action == 'attach':
+        from nerv import runtimes
+        member = p.member(ctx.args.member)
+        binding = runtimes.get(member.runtime).attach(p, member, ctx.args.session)
+        p.save_binding(member.id, binding)
+        print(f"{member.id} is now bound to {member.runtime} session {binding['thread']}. "
+              '`nerv up` resumes it.')
         return
     def human(bindings):
         for member, binding in bindings.items():
@@ -485,15 +542,18 @@ def build_parser():
     p.add_argument('--name', help='Project name (default: directory name)')
     p.add_argument('--member', action='append', metavar='ID=RUNTIME',
                    help='Team member, e.g. --member lead=claude --member builder=codex (repeatable)')
-    p.add_argument('--no-hooks', action='store_true', help='Do not install Claude Code hooks')
     add('doctor', cmd_doctor, 'Check the installation, runtimes and sessions')
     p = add('up', cmd_up, 'Start (or repair) the team console: members, relay and dashboard')
     p.add_argument('--port', type=int, default=8765, help='Dashboard port (default 8765)')
     p.add_argument('--only', metavar='IDS', help='Comma-separated members to start')
+    p.add_argument('--no-login', action='store_true', help='Do not check or prompt for logins')
     p.add_argument('--terminal', choices=('tmux', 'ghostty'), default='tmux')
     group = p.add_mutually_exclusive_group()
     group.add_argument('--attach', dest='attach', action='store_true', default=None)
     group.add_argument('--no-attach', dest='attach', action='store_false')
+    p = add('login', cmd_login, 'Log in logged-out accounts one after another (also run by `nerv up`)')
+    p.add_argument('members', nargs='*', help='Only these members (default: all)')
+    p.add_argument('--check', action='store_true', help='Only show login status')
     p = add('attach', cmd_attach, 'Open the running console')
     p.add_argument('--terminal', choices=('tmux', 'ghostty'), default='tmux')
     p = add('down', cmd_down, 'Safely stop the team (members finish and hand off first)')
@@ -512,8 +572,17 @@ def build_parser():
     add('mcp', cmd_mcp, 'Run the MCP server on stdio (use with --as MEMBER)')
     p = add('hook', cmd_hook, 'Hook entry point used by agent runtimes')
     p.add_argument('runtime', choices=('claude',))
-    p = add('sessions', cmd_sessions, 'List member sessions, or --forget one')
-    p.add_argument('--forget', metavar='MEMBER')
+    p = add('sessions', cmd_sessions, 'List, attach or forget member sessions')
+    actions = p.add_subparsers(dest='action', metavar='ACTION')
+    a = actions.add_parser('attach', help='Bind an existing Codex thread / Claude session / OpenCode session')
+    a.add_argument('member')
+    a.add_argument('session', help='Codex thread UUID, Claude session UUID, or OpenCode ses_... id')
+    a = actions.add_parser('forget', help='Drop a binding; the next `nerv up` starts a new conversation')
+    a.add_argument('member')
+    p = add('refresh', cmd_refresh, 'Restart only the relay and dashboard (agents, sessions and '
+                                    'delivery stops are untouched)')
+    p.add_argument('--check', action='store_true', help='Show what would be restarted')
+    p.add_argument('--port', type=int)
     p = add('delivery', cmd_delivery, "Show, stop or resume a member's automatic wake-ups")
     p.add_argument('member')
     group = p.add_mutually_exclusive_group()

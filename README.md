@@ -28,7 +28,10 @@ attention.
   permission errors stop a member immediately, and connection failures stop it after
   two tries. Nothing spams a busy agent.
 - **Safe shutdown.** `nerv down` asks every member to finish and hand off. Each
-  member confirms for itself, and then the console stops.
+  member confirms for itself. nerv then checks that every session is idle with an
+  empty queue, and that the console really stopped.
+- **Your sessions are never silently replaced.** If a bound session disappears,
+  nerv stops and asks. You can also attach conversations you already have.
 - **Local and dependency-free.** Pure Python standard library plus tmux. A local
   dashboard on 127.0.0.1. An MCP server so agents can use the board as native tools.
 
@@ -53,8 +56,55 @@ uv tool install git+https://github.com/sreekanthb/nerv
 cd my-project
 nerv init --member lead=claude --member builder=codex --member reviewer=codex
 # edit .nerv/nerv.toml and .nerv/roles/*.md to describe your team
-nerv doctor          # checks CLIs, tmux and the board
-nerv up              # starts every member, the relay and the dashboard, then attaches
+nerv doctor          # checks CLIs, logins, tmux and the board
+nerv up              # logs in where needed, starts every member, the relay and the dashboard, then attaches
+```
+
+Each `--member ID=RUNTIME` adds one agent. The ids `lead`, `builder` and `reviewer`
+come with starter role files. Any other id gets a blank role for you to fill in.
+
+**A team of equals.** nerv has no built-in hierarchy. Roles are only the text in
+`.nerv/roles/`. For peers that all architect, build and review whatever they are
+assigned, use neutral ids and give each the same role:
+
+```sh
+nerv init --member claude=claude --member codex-a=codex --member codex-b=codex
+```
+
+Then assign work with `--to <member>`, `--to any` (first free member claims it) or
+`--to codex-a,claude` (either one).
+
+### Logins
+
+Members use your own subscription logins: ChatGPT for Codex, and Claude.ai or the
+Anthropic Console for Claude Code. `nerv up` checks every account before starting
+anything. If an account is logged out, it starts that CLI's own login flow
+(`codex login` or `claude auth login`) in your terminal, one account after another.
+Members that share an account log in once. A member whose login you skip or that
+fails is left stopped, and the rest of the team starts.
+
+```sh
+nerv login --check   # show who is logged in
+nerv login           # log in every logged-out account now
+nerv login codex-b   # just one member's account
+nerv up --no-login   # skip the check
+```
+
+nerv never sees or stores credentials; each CLI keeps its own. Without a terminal
+(for example in scripts), nothing is prompted and logged-out members are reported
+and skipped. OpenCode logins are per provider and are not checked.
+
+**Several Codex accounts.** Give each member its own `codex_home`. Each folder holds
+a separate login, so two Codex members can run on two subscriptions:
+
+```toml
+[members.codex-a]
+runtime = "codex"
+codex_home = "~/.codex"
+
+[members.codex-b]
+runtime = "codex"
+codex_home = "~/.codex-2"   # nerv up asks you to log in here the first time
 ```
 
 `nerv up` opens a tmux session with one window per member (`Ctrl-b w` to switch
@@ -78,6 +128,39 @@ nerv down --force    # interrupt running turns and stop now
 ```
 
 Re-running `nerv up` resumes the same sessions, so the agents keep their context.
+Members that are already running are asked for a fresh status report instead of
+being restarted. `nerv up --terminal ghostty` reuses tabs that are already open
+and only adds the missing ones. `nerv up` refuses to start while a shutdown is
+still in progress; finish it with `nerv down`, or cancel it with `nerv down --cancel`.
+
+### Sessions
+
+nerv creates each member's session the first time and resumes it after that. To
+bring in a conversation that already exists:
+
+```sh
+nerv sessions                                   # who is bound to which session
+nerv sessions attach builder 019a…-uuid         # a Codex thread (same account and directory)
+nerv sessions attach lead 3f2c…-uuid            # a Claude Code session id
+nerv sessions attach org ses_…                  # an OpenCode session
+nerv sessions forget builder                    # next `nerv up` starts a new conversation
+```
+
+If a bound session cannot be found, for example because it was deleted, the
+member's `codex_home` changed, or its `cwd` moved, `nerv up` does not start that
+member. It names the cause and these two commands instead of starting a new
+conversation in its place.
+
+### Maintenance
+
+```sh
+nerv refresh --check   # what would be restarted
+nerv refresh           # restart only the relay and dashboard (e.g. after upgrading nerv)
+```
+
+`refresh` never touches agent windows, session bindings or delivery stops, and it is
+refused during a shutdown. Stopped delivery resumes only with an explicit `nerv up`
+or `nerv delivery <member> --resume`.
 
 ## How it works
 
@@ -88,7 +171,7 @@ IDs around:
 | Runtime | Session | Wake-up | Interrupt |
 | --- | --- | --- | --- |
 | Codex | A thread created via the app-server daemon (`thread/start`), shown with `codex resume --remote` | `codex queue` (waits behind a running turn) | `turn/interrupt` over the daemon socket |
-| Claude Code | `claude --session-id` in its tmux window | Typed into the pane only when the session is idle; while busy, the Stop hook surfaces new items before the turn ends | `Escape` |
+| Claude Code | `claude --session-id` in its tmux window | Typed into the pane only when the session is idle. While it is busy, prompts are held and the Stop hook hands them over, with unread items, before the turn ends | `Escape` |
 | OpenCode | `opencode --session` on the background service | `POST /api/session/{id}/prompt` | `/interrupt` |
 
 **Messages** come in two kinds:
@@ -102,17 +185,24 @@ short wake-up that says "run `nerv inbox`". The message content stays on the boa
 so wake-ups stay small and cheap. The relay then waits for a real read before
 trying again.
 
-**Agents** learn the protocol from `.nerv/PROTOCOL.md` (about 40 lines) and their role
-file. `nerv init` adds a short, delimited block to `AGENTS.md` (Codex and OpenCode)
-and makes `CLAUDE.md` import it. For Claude members, it also installs hooks in
-`.claude/settings.json`. The hooks do nothing outside nerv-launched sessions, so they
-are safe to commit.
+**Agents** learn the protocol from `.nerv/PROTOCOL.md` and their role file. The
+protocol is a work loop:
+1. Handle the inbox.
+2. Claim the highest-priority authorized task and finish it with evidence.
+3. Reread the inbox and tasks after every task.
+4. Review one module in your own area when nothing is assigned.
+
+Bigger ideas become `proposed` tasks, which nobody works on until someone sets them
+to `ready`. `nerv init` adds a short, delimited block to `AGENTS.md` (Codex and
+OpenCode) and makes `CLAUDE.md` import it. Claude hooks are passed with
+`claude --settings` when nerv launches a member, so nothing is written to your
+repository's `.claude/`.
 
 ## Commands
 
 | Who | Command | What it does |
 | --- | --- | --- |
-| you | `init`, `doctor`, `up`, `attach`, `down`, `status` | Set up, start, watch and stop the team |
+| you | `init`, `doctor`, `login`, `up`, `attach`, `down`, `status` | Set up, log in, start, watch and stop the team |
 | you | `task add/set/show/archive`, `tasks`, `send`, `chat send` | Direct the work |
 | member | `brief` | Everything waiting for me, in one call |
 | member | `inbox`, `ack`, `seen`, `send`, `show`, `log` | Messaging |
@@ -120,7 +210,7 @@ are safe to commit.
 | member | `report busy --task T-3 --note "..."` | Status for the dashboard |
 | member | `chat read`, `chat reply` | Talk with the user |
 | member | `ready <shutdown-id>` | Confirm a safe shutdown |
-| ops | `relay`, `serve`, `mcp`, `sessions`, `delivery`, `backup`, `usage` | Internals and maintenance |
+| ops | `sessions`, `refresh`, `delivery`, `relay`, `serve`, `mcp`, `backup`, `usage` | Sessions, maintenance and internals |
 
 Members identify themselves with `--as <id>`, or with `NERV_MEMBER`, which nerv sets
 in Claude Code sessions. Without either, commands run as `user`. Add `--json` to any
@@ -142,13 +232,26 @@ args = ["--model", "opus"]  # extra CLI arguments
 [members.builder]
 runtime = "codex"
 role = "roles/builder.md"
-codex_home = "~/.codex-work"  # use a separate Codex account or profile
+codex_home = "~/.codex-work"  # separate Codex account (its own login)
+cwd = "../app.worktrees/builder"  # its own working directory; default: the project root
 env = { RUST_LOG = "info" }
+
+[members.org]
+runtime = "opencode"
+cwd = "../organization"     # a member that works in another repository entirely
+
+[groups]                    # `nerv send --to product`, plus a dashboard conversation each
+product = ["lead", "builder"]
 
 [delivery]
 max_attempts = 2            # wake-ups per notification
 receipt_timeout = 60        # seconds before a wake-up may be retried
 ```
+
+A member with a `cwd` outside the project still uses this project's board. nerv
+passes `--root` in its prompts and gives its Codex or Claude sandbox write access to
+`.nerv/state/`. Each `cwd` must exist before `nerv up`. For example, create a git
+worktree per member with `git worktree add ../app.worktrees/builder -b builder`.
 
 Runtime state lives in `.nerv/state/`, which is git-ignored: the SQLite board,
 session bindings and delivery state. Commit `.nerv/nerv.toml`,

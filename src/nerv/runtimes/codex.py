@@ -54,6 +54,39 @@ def check(member):
     return [] if shutil.which('codex') else ['codex CLI not found on PATH (https://github.com/openai/codex)']
 
 
+def account(member):
+    """Members with the same account share one login."""
+    return str(home(member))
+
+
+def _env(member):
+    return dict(os.environ, CODEX_HOME=str(home(member)))
+
+
+def logged_in(member):
+    """True/False from `codex login status`; None if it cannot tell."""
+    try:
+        result = subprocess.run(['codex', 'login', 'status'], env=_env(member), capture_output=True,
+                                text=True, stdin=subprocess.DEVNULL, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode == 0:
+        return True
+    return False if 'not logged in' in (result.stdout + result.stderr).lower() else None
+
+
+def login_command(member):
+    return ['codex', 'login'], _env(member)
+
+
+def after_login(member):
+    """A daemon started while logged out keeps stale credentials: restart it."""
+    if socket_path(member).exists():
+        subprocess.run(['codex', 'app-server', 'daemon', 'restart'], env=_env(member),
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=30, check=False)
+
+
 def ensure_daemon(member, timeout=15):
     """Start the member's app-server daemon if its control socket is missing."""
     path = socket_path(member)
@@ -264,24 +297,74 @@ def thread_name(project, member):
     return f'nerv:{project.name}:{member.id}'
 
 
+class SessionMissing(ValueError):
+    """A bound session no longer exists or moved: never silently replaced."""
+
+
+def _extra_dirs(project, member):
+    """The board lives under the project root; members working elsewhere need it writable."""
+    workdir = member.workdir(project)
+    return [] if project.state_dir.is_relative_to(workdir) else [str(project.state_dir)]
+
+
+def _read_thread(member, thread):
+    binding = {'thread': thread, 'remote': remote(member)}
+    try:
+        with _client(binding) as client:
+            result = client.call('thread/read', {'threadId': client.thread, 'includeTurns': False})
+    except SessionControlError as error:
+        if error.reason == 'rpc_error':
+            return None
+        raise
+    found = result.get('thread') if isinstance(result, dict) else None
+    return found if isinstance(found, dict) and found.get('id') == thread else None
+
+
+def _missing(member, thread, why):
+    return SessionMissing(
+        f'{member.id}: its Codex thread {thread} {why}. nerv will not replace it silently. '
+        f'Attach the right one with `nerv sessions attach {member.id} <thread-id>`, or start '
+        f'a new conversation with `nerv sessions forget {member.id}`.')
+
+
+def attach(project, member, thread):
+    """Bind an existing Codex thread (from `codex resume` or the Codex app) to a member."""
+    try:
+        thread = str(uuid.UUID(thread))
+    except (TypeError, ValueError):
+        raise ValueError('A Codex thread id is a UUID') from None
+    ensure_daemon(member)
+    found = _read_thread(member, thread)
+    if found is None:
+        raise ValueError(f'Codex thread {thread} was not found on account {home(member)}')
+    cwd = found.get('cwd')
+    if cwd and Path(cwd).resolve() != member.workdir(project):
+        raise ValueError(f'Codex thread {thread} runs in {cwd}, but {member.id} works in '
+                         f'{member.workdir(project)}; set `cwd` for this member or pick another thread')
+    return {'runtime': NAME, 'thread': thread, 'remote': remote(member),
+            'directory': str(member.workdir(project)), 'started': True}
+
+
 def provision(project, member, binding):
-    """Reuse the bound thread if the daemon still knows it; otherwise create one."""
+    """Reuse the bound thread; create one only when the member has none."""
     ensure_daemon(member)
     endpoint = remote(member)
-    if binding and binding.get('thread') and binding.get('remote') == endpoint:
-        try:
-            with _client(binding) as client:
-                result = client.call('thread/read', {'threadId': client.thread, 'includeTurns': False})
-            if isinstance(result.get('thread'), dict) and result['thread'].get('id') == binding['thread']:
-                return dict(binding, fresh=False)
-        except SessionControlError as error:
-            if error.reason != 'rpc_error':
-                raise
+    workdir = str(member.workdir(project))
+    if binding and binding.get('thread'):
+        thread = binding['thread']
+        if binding.get('remote') != endpoint:
+            raise _missing(member, thread, f'belongs to another Codex account (codex_home is now {home(member)})')
+        if binding.get('directory', str(project.root)) != workdir:
+            raise _missing(member, thread, f'runs in {binding.get("directory", project.root)}, not {workdir}')
+        if _read_thread(member, thread) is None:
+            raise _missing(member, thread, 'is no longer known to the Codex daemon')
+        return dict(binding, directory=workdir, started=True, fresh=False)
+    params = {'cwd': workdir, 'developerInstructions': prompts.identity(project, member)}
+    extra = _extra_dirs(project, member)
+    if extra:
+        params['config'] = {'sandbox_workspace_write': {'writable_roots': extra}}
     with SessionClient(str(socket_path(member))) as client:
-        result = client.call('thread/start', {
-            'cwd': str(project.root),
-            'developerInstructions': prompts.identity(project, member),
-        })
+        result = client.call('thread/start', params)
         thread = result.get('thread', {}).get('id') if isinstance(result.get('thread'), dict) else None
         try:
             thread = str(uuid.UUID(thread))
@@ -291,20 +374,23 @@ def provision(project, member, binding):
             client.call('thread/name/set', {'threadId': thread, 'name': thread_name(project, member)})
         except SessionControlError:
             pass  # A name is a convenience; the UUID is the identity.
-    return {'runtime': NAME, 'thread': thread, 'remote': endpoint, 'fresh': True}
+    return {'runtime': NAME, 'thread': thread, 'remote': endpoint, 'directory': workdir,
+            'started': True, 'fresh': True}
 
 
 def launch(project, member, binding, *, fresh):
     argv = ['codex', 'resume', binding['thread'], '--remote', binding['remote'],
-            '-C', str(project.root), *member.args]
-    return argv, {'CODEX_HOME': str(home(member))}
+            '-C', str(member.workdir(project))]
+    for directory in _extra_dirs(project, member):
+        argv += ['--add-dir', directory]
+    return [*argv, *member.args], {'CODEX_HOME': str(home(member))}
 
 
 def deliver(project, member, binding, prompt):
     command = ['codex', 'queue', '--thread', binding['thread'], '--message', prompt,
                '--remote', binding['remote']]
     subprocess.run(command, check=True, timeout=15, capture_output=True, text=True,
-                   cwd=project.root, env=dict(os.environ, CODEX_HOME=str(home(member))))
+                   cwd=member.workdir(project), env=dict(os.environ, CODEX_HOME=str(home(member))))
 
 
 def _queued(client):

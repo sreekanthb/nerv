@@ -49,9 +49,13 @@ def config_text(name, team):
                   f'runtime = "{runtime}"', f'role = "roles/{ident}.md"']
         if runtime == 'codex':
             lines.append('# codex_home = "~/.codex-' + ident + '"   # separate Codex account or profile')
+        lines.append('# cwd = "../' + ident + '"   # working directory (a worktree, another repo); default: project root')
         lines.append('# args = []   # extra CLI arguments, e.g. a model flag')
         lines.append('')
-    lines += ['[delivery]', '# max_attempts = 2       # wake-ups per notification before giving up',
+    lines += ['# Named groups work like `all` for a subset: `nerv send --to product ...`,',
+              '# and each gets its own conversation in the dashboard.',
+              '# [groups]', '# product = ["' + '", "'.join(i for i, _ in team[:2]) + '"]', '',
+              '[delivery]', '# max_attempts = 2       # wake-ups per notification before giving up',
               '# receipt_timeout = 60    # seconds to wait for a read before re-waking', '']
     return '\n'.join(lines)
 
@@ -69,7 +73,7 @@ def _upsert_block(path, block):
     return False
 
 
-def init(root, *, name=None, members=None, claude_hooks=True):
+def init(root, *, name=None, members=None):
     root = Path(root).resolve()
     if not root.is_dir():
         raise ValueError(f'{root} is not a directory')
@@ -114,10 +118,6 @@ def init(root, *, name=None, members=None, claude_hooks=True):
         elif '@AGENTS.md' not in claude_md.read_text(encoding='utf-8'):
             if _upsert_block(claude_md, AGENTS_BLOCK):
                 created.append('CLAUDE.md (nerv block)')
-        if claude_hooks:
-            from nerv.runtimes import claude
-            if claude.install_hooks(project, projects.nerv_command()):
-                created.append('.claude/settings.json (nerv hooks)')
     result = store.initialize(project)
     if result['created']:
         created.append(str(project.db_path.relative_to(root)) + ' (board)')

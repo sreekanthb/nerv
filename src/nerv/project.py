@@ -45,9 +45,17 @@ class Member:
     args: tuple = ()
     env: dict = field(default_factory=dict)
     codex_home: str | None = None
+    cwd: str | None = None
 
     def role_path(self, project):
         return project.nerv_dir / self.role if self.role else None
+
+    def workdir(self, project):
+        """Where this member's session runs: ``cwd`` (relative to the project root,
+        or absolute), else the project root."""
+        if not self.cwd:
+            return project.root
+        return (project.root / Path(self.cwd).expanduser()).resolve()
 
 
 @dataclass
@@ -57,6 +65,7 @@ class Project:
     members: dict
     steward: str | None
     delivery: dict
+    groups: dict = field(default_factory=dict)
 
     @property
     def nerv_dir(self):
@@ -89,7 +98,7 @@ class Project:
         return self.member(value).id
 
     def recipients(self, value, sender=None, *, allow_user=True):
-        """Expand a comma list (or 'all'/'team') into explicit sorted identities."""
+        """Expand a comma list (members, groups, 'all', 'user') into sorted identities."""
         parts = value.split(',') if isinstance(value, str) else list(value or ())
         result = set()
         for part in parts:
@@ -98,6 +107,8 @@ class Project:
                 continue
             if name in ('all', 'team', 'everyone'):
                 result.update(self.members)
+            elif name in self.groups:
+                result.update(self.groups[name])
             elif name == 'user' and allow_user:
                 result.add('user')
             else:
@@ -184,7 +195,7 @@ def parse_config(root, data):
                               'dashes; user/all/team/any are reserved')
         if not isinstance(spec, dict):
             raise ConfigError(f'[members.{ident}] must be a table')
-        unknown = set(spec) - {'name', 'runtime', 'role', 'args', 'env', 'codex_home'}
+        unknown = set(spec) - {'name', 'runtime', 'role', 'args', 'env', 'codex_home', 'cwd'}
         if unknown:
             raise ConfigError(f'[members.{ident}] has unknown keys: {", ".join(sorted(unknown))}')
         runtime = spec.get('runtime')
@@ -197,14 +208,15 @@ def parse_config(root, data):
         if not isinstance(env, dict) or not all(
                 isinstance(k, str) and isinstance(v, str) for k, v in env.items()):
             raise ConfigError(f'[members.{ident}] env must map strings to strings')
-        for key in ('name', 'role', 'codex_home'):
+        for key in ('name', 'role', 'codex_home', 'cwd'):
             if key in spec and not isinstance(spec[key], str):
                 raise ConfigError(f'[members.{ident}] {key} must be a string')
         if spec.get('codex_home') and runtime != 'codex':
             raise ConfigError(f'[members.{ident}] codex_home only applies to codex members')
         members[ident] = Member(id=ident, name=spec.get('name') or ident.replace('-', ' ').title(),
                                 runtime=runtime, role=spec.get('role'), args=tuple(args),
-                                env=dict(env), codex_home=spec.get('codex_home'))
+                                env=dict(env), codex_home=spec.get('codex_home'),
+                                cwd=spec.get('cwd') or None)
     steward = project.get('steward')
     if steward is not None and steward not in members:
         raise ConfigError('project.steward must name a configured member')
@@ -216,7 +228,20 @@ def parse_config(root, data):
         if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
             raise ConfigError(f'delivery.{key} must be a positive number')
         delivery[key] = int(value) if key == 'max_attempts' else float(value)
-    return Project(root=root, name=name, members=members, steward=steward, delivery=delivery)
+    groups = {}
+    raw_groups = data.get('groups', {})
+    if not isinstance(raw_groups, dict):
+        raise ConfigError('[groups] must map names to member lists')
+    for group, names in raw_groups.items():
+        if not MEMBER_ID.fullmatch(group) or group in RESERVED or group in members:
+            raise ConfigError(f'Invalid group name {group!r}: use lowercase letters, digits and '
+                              'dashes, not a member id or a reserved word')
+        if (not isinstance(names, list) or not names
+                or not all(isinstance(n, str) and n in members for n in names)):
+            raise ConfigError(f'groups.{group} must be a non-empty list of member ids')
+        groups[group] = sorted(set(names))
+    return Project(root=root, name=name, members=members, steward=steward, delivery=delivery,
+                   groups=groups)
 
 
 def load(root=None, *, start=None):

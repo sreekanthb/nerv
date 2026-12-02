@@ -200,10 +200,69 @@ def test_opencode_endpoint_must_be_loopback():
 
 def test_opencode_provision_picks_a_session_id(project, monkeypatch):
     monkeypatch.setattr(opencode, 'ensure_service', lambda cwd, service_file=None: 'http://127.0.0.1:4096')
+    exists = {'value': False}
+    monkeypatch.setattr(opencode, '_exists', lambda binding: exists['value'])
     member = project.members['builder']
     binding = opencode.provision(project, member, None)
     assert opencode.SESSION_ID.fullmatch(binding['thread']) and binding['fresh']
+    argv, _ = opencode.launch(project, member, binding, fresh=True)
+    assert binding['started'] is True and argv[-1] == str(project.root)
+    exists['value'] = True
     again = opencode.provision(project, member, binding)
     assert again['thread'] == binding['thread'] and again['fresh'] is False
-    argv, _ = opencode.launch(project, member, again, fresh=False)
-    assert '--session' in argv and argv[-1] == str(project.root)
+    exists['value'] = False
+    with pytest.raises(opencode.SessionMissing, match='will not replace it'):
+        opencode.provision(project, member, binding)
+
+
+def test_codex_never_replaces_a_lost_thread(project, fake_codex):
+    server = fake_codex({'thread/read': lambda p: {'error': {'code': -32600, 'message': 'no such thread'}}})
+    member = project.members['builder']
+    binding = {'runtime': 'codex', 'thread': THREAD, 'remote': codex.remote(member)}
+    with pytest.raises(codex.SessionMissing, match='sessions attach builder'):
+        codex.provision(project, member, binding)
+    assert 'thread/start' not in [m for m, _ in server.calls]
+
+
+def test_codex_account_change_is_reported_not_replaced(project, fake_codex):
+    fake_codex({})
+    member = project.members['builder']
+    binding = {'runtime': 'codex', 'thread': THREAD, 'remote': 'unix:///elsewhere.sock'}
+    with pytest.raises(codex.SessionMissing, match='another Codex account'):
+        codex.provision(project, member, binding)
+
+
+def test_codex_attach_checks_thread_and_directory(project, fake_codex):
+    cwd = {'value': str(project.root)}
+    fake_codex({'thread/read': lambda p: {'thread': {'id': p['threadId'], 'cwd': cwd['value']}}})
+    member = project.members['builder']
+    binding = codex.attach(project, member, THREAD)
+    assert binding['thread'] == THREAD and binding['started'] is True
+    cwd['value'] = '/somewhere/else'
+    with pytest.raises(ValueError, match='runs in /somewhere/else'):
+        codex.attach(project, member, THREAD)
+    with pytest.raises(ValueError, match='UUID'):
+        codex.attach(project, member, 'not-a-thread')
+
+
+def test_claude_started_session_without_transcript_is_an_error(project):
+    member = project.members['lead']
+    binding = claude.provision(project, member, None)
+    claude.launch(project, member, binding, fresh=True)  # marks it started
+    with pytest.raises(claude.SessionMissing):
+        claude.provision(project, member, binding)
+
+
+def test_member_cwd_moves_the_session_and_adds_board_access(project, tmp_path):
+    from dataclasses import replace
+    elsewhere = tmp_path / 'other-repo'
+    elsewhere.mkdir()
+    member = replace(project.members['builder'], cwd=str(elsewhere))
+    argv, _ = codex.launch(project, member, {'thread': THREAD, 'remote': 'unix:///x'}, fresh=False)
+    assert argv[argv.index('-C') + 1] == str(elsewhere)
+    assert argv[argv.index('--add-dir') + 1] == str(project.state_dir)
+    from nerv import prompts
+    assert f'--root {project.root}' in prompts.wake(project, member, [])
+    lead = replace(project.members['lead'], cwd=str(elsewhere))
+    argv, _ = claude.launch(project, lead, {'thread': str(uuid.uuid4())}, fresh=True)
+    assert argv[argv.index('--add-dir') + 1] == str(project.state_dir)

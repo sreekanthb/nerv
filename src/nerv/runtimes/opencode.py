@@ -46,6 +46,22 @@ def check(member):
     return [] if Path(executable()).exists() else ['opencode CLI not found (https://opencode.ai)']
 
 
+def account(member):
+    return 'opencode'
+
+
+def logged_in(member):
+    return None  # OpenCode providers are configured per model; nerv does not check them
+
+
+def login_command(member):
+    return [executable() or 'opencode', 'auth', 'login'], None
+
+
+def after_login(member):
+    pass
+
+
 def default_service_file():
     return str(Path.home() / '.local/state/opencode/service.json')
 
@@ -217,20 +233,68 @@ def _info(client):
     return info
 
 
+class SessionMissing(ValueError):
+    """A bound session no longer exists or moved: never silently replaced."""
+
+
+def _missing(member, thread, why):
+    return SessionMissing(
+        f'{member.id}: its OpenCode session {thread} {why}. nerv will not replace it silently. '
+        f'Attach the right one with `nerv sessions attach {member.id} <ses_...>`, or start '
+        f'a new conversation with `nerv sessions forget {member.id}`.')
+
+
+def _exists(binding):
+    try:
+        _info(Client(binding))
+        return True
+    except SessionControlError as error:
+        if error.reason == 'http_error' and error.code == 404:
+            return False
+        raise
+
+
+def attach(project, member, session_id):
+    if not isinstance(session_id, str) or not SESSION_ID.fullmatch(session_id):
+        raise ValueError('An OpenCode session id looks like ses_...')
+    service_file = default_service_file()
+    workdir = str(member.workdir(project))
+    binding = {'runtime': NAME, 'thread': session_id, 'remote': ensure_service(workdir, service_file),
+               'service_file': service_file, 'directory': workdir, 'started': True}
+    try:
+        found = _exists(binding)
+    except SessionControlError as error:
+        if error.reason == 'session_directory_mismatch':
+            raise ValueError(f'OpenCode session {session_id} belongs to another directory than '
+                             f'{workdir}') from None
+        raise
+    if not found:
+        raise ValueError(f'OpenCode session {session_id} was not found')
+    return binding
+
+
 def provision(project, member, binding):
     service_file = (binding or {}).get('service_file') or default_service_file()
-    url = ensure_service(project.root, service_file)
+    workdir = str(member.workdir(project))
+    url = ensure_service(workdir, service_file)
     if binding and binding.get('thread') and SESSION_ID.fullmatch(binding['thread']):
-        return dict(binding, remote=url, service_file=service_file, directory=str(project.root),
-                    fresh=False)
+        thread = binding['thread']
+        if binding.get('directory', str(project.root)) != workdir:
+            raise _missing(member, thread, f'runs in {binding.get("directory", project.root)}, not {workdir}')
+        current = dict(binding, remote=url, service_file=service_file, directory=workdir)
+        exists = _exists(current)
+        if binding.get('started') and not exists:
+            raise _missing(member, thread, 'is no longer known to the OpenCode service')
+        return dict(current, fresh=not exists)
     thread = 'ses_nerv' + secrets.token_hex(10)
     return {'runtime': NAME, 'thread': thread, 'remote': url, 'service_file': service_file,
-            'directory': str(project.root), 'fresh': True}
+            'directory': workdir, 'fresh': True}
 
 
 def launch(project, member, binding, *, fresh):
     argv = [executable(), '--session', binding['thread'], *member.args]
-    argv += ['--prompt', prompts.startup(project, member, fresh=fresh), str(project.root)]
+    argv += ['--prompt', prompts.startup(project, member, fresh=fresh), str(member.workdir(project))]
+    binding['started'] = True
     return argv, {}
 
 

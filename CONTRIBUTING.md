@@ -42,6 +42,7 @@ export NERV_TMUX_SOCKET=nerv-dev
 | `delivery.py` | Wake-up scheduling and per-member stop rules |
 | `relay.py` | The loop that wakes members |
 | `runtimes/` | Codex, Claude Code and OpenCode adapters |
+| `accounts.py` | Login checks before members start |
 | `console.py`, `tmux.py` | `nerv up` / `attach` |
 | `shutdown.py` | `nerv down` |
 | `web.py`, `ui/` | Local dashboard |

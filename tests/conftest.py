@@ -13,3 +13,11 @@ def project(tmp_path, monkeypatch):
     root.mkdir()
     result, _ = scaffold.init(root, name='app', members=['lead=claude', 'builder=codex', 'reviewer=codex'])
     return result
+
+
+@pytest.fixture(autouse=True)
+def no_real_logins(monkeypatch):
+    """Never call the real agent CLIs for login checks in tests."""
+    from nerv.runtimes import claude, codex, opencode
+    for adapter in (claude, codex, opencode):
+        monkeypatch.setattr(adapter, 'logged_in', lambda member: None)

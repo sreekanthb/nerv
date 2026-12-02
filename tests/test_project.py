@@ -64,3 +64,25 @@ def test_session_name_is_stable_and_safe(project):
     name = project.session_name()
     assert name == project.session_name()
     assert name.startswith('nerv-app-')
+
+
+def test_groups_expand_like_all(tmp_path):
+    project = parse_config(tmp_path, {
+        'members': {'a': {'runtime': 'codex'}, 'b': {'runtime': 'claude'}, 'c': {'runtime': 'codex'}},
+        'groups': {'product': ['a', 'b']}})
+    assert project.recipients('product', 'a') == ['b']
+    assert project.recipients('product,c', 'user') == ['a', 'b', 'c']
+
+
+@pytest.mark.parametrize('groups', [{'a': ['b']}, {'all': ['a']}, {'g': []}, {'g': ['ghost']}])
+def test_invalid_groups(tmp_path, groups):
+    with pytest.raises(ConfigError):
+        parse_config(tmp_path, {'members': {'a': {'runtime': 'codex'}, 'b': {'runtime': 'codex'}},
+                                'groups': groups})
+
+
+def test_member_cwd_is_relative_to_root(tmp_path):
+    project = parse_config(tmp_path, {'members': {'org': {'runtime': 'opencode', 'cwd': '../org'},
+                                                  'x': {'runtime': 'codex'}}})
+    assert project.members['org'].workdir(project) == (tmp_path.parent / 'org').resolve()
+    assert project.members['x'].workdir(project) == tmp_path

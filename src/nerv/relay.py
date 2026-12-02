@@ -31,6 +31,13 @@ def reconcile(project, member, binding, now, *, send=None):
     adapter = runtimes.get(binding.get('runtime') or project.members[member].runtime)
     config = project.delivery
     with lock(project, 'notify-' + member, wait=5):
+        if send is None and hasattr(adapter, 'flush'):
+            # Held prompts (status, shutdown) go out once the session is idle,
+            # even while ordinary wake-ups are paused for a shutdown.
+            try:
+                adapter.flush(project, project.members[member], binding)
+            except (OSError, ValueError):
+                pass
         if shutdown.paused(project):
             return {'member': member, 'transport': 'paused', 'pending': 0, 'states': {}}
         cache = read_json(_cache_path(project, member), {}) or {}

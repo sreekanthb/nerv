@@ -1,8 +1,7 @@
 """Claude Code hook handler (``nerv hook claude``).
 
-Installed into ``.claude/settings.json`` by ``nerv init``. It only acts inside
-sessions that nerv launched (NERV_MEMBER is set); everywhere else it exits
-silently, so the hooks are safe to commit for the whole team.
+nerv passes these hooks to each Claude member with ``claude --settings`` at
+launch. They only act inside sessions nerv launched (NERV_MEMBER is set).
 """
 import json
 import os
@@ -31,10 +30,14 @@ def handle(project, payload, member_id=None):
             context += f' You have {len(notes)} unread nerv item(s); check your inbox first.'
         return {'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': context}}
     if event == 'Stop':
+        # Prompts nerv held while this turn ran (status or shutdown requests) are
+        # handed over exactly once, so they never loop.
+        reasons = claude.take_pending(project, member)
         if notes and not payload.get('stop_hook_active'):
-            # Keep going: surface new board items before this turn ends.
+            reasons.append(prompts.wake(project, member, notes))
+        if reasons:
             claude.record_state(project, member, 'busy', session)
-            return {'decision': 'block', 'reason': prompts.wake(project, member, notes)}
+            return {'decision': 'block', 'reason': '\n\n'.join(reasons)}
         claude.record_state(project, member, 'idle', session)
     return None
 

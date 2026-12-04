@@ -243,7 +243,8 @@ def ghostty_available():
 
 
 def default_terminal():
-    return 'ghostty' if ghostty_available() else 'tmux'
+    """Attach in the terminal nerv was run from; Ghostty tabs only when asked for."""
+    return 'tmux'
 
 
 def _view_ttys(view):

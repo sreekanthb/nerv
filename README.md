@@ -57,7 +57,7 @@
 - macOS or Linux, Python 3.11+, and [tmux](https://github.com/tmux/tmux)
 - At least one agent CLI: [Codex](https://github.com/openai/codex),
   [Claude Code](https://claude.com/claude-code) or [OpenCode](https://opencode.ai) 2.x
-- Optional: [Ghostty](https://ghostty.org) 1.3+ on macOS: the team opens as Ghostty tabs
+- Optional: [Ghostty](https://ghostty.org) 1.3+ on macOS, for `--terminal ghostty` tabs
 
 ## Install
 
@@ -137,19 +137,14 @@ runtime = "codex"
 codex_home = "~/.codex-2"   # nerv up asks you to log in here the first time
 ```
 
-On macOS with Ghostty, `nerv up` opens one Ghostty window with a tab per member,
-plus `relay` and `dashboard` tabs. tmux still runs underneath, but stays out of
-sight:
-- no status bar and no `Ctrl-b` prefix,
-- mouse scrolling,
-- tab titles follow the member names.
+`nerv up` opens the team in the terminal you ran it from, as a tmux client with a
+window per member plus `relay` and `dashboard` (`Ctrl-b w` to switch, `Ctrl-b d` to
+detach). Detaching never stops an agent; `nerv attach` brings the view back.
 
-Closing a tab never stops an agent, and `nerv attach` reopens or focuses the tabs.
-`nerv down` closes them.
-
-Elsewhere, for example on Linux or over SSH, `nerv up` attaches a plain tmux client
-(`Ctrl-b w` to switch, `Ctrl-b d` to detach). Choose with `--terminal ghostty|tmux`,
-or set `NERV_TERMINAL`. The dashboard runs at <http://127.0.0.1:8765>, with Team,
+On macOS, `--terminal ghostty` (or `NERV_TERMINAL=ghostty`) opens one Ghostty window
+with a tab per member instead, with tmux kept out of sight: no status bar, no
+`Ctrl-b` prefix, mouse scrolling, and tab titles that follow the member names.
+Closing a tab never stops an agent, and `nerv down` closes the tabs. The dashboard runs at <http://127.0.0.1:8765>, with Team,
 Tasks, Chat and a read-only Explorer that renders the project's Markdown and HTML
 files as static pages.
 
@@ -176,8 +171,8 @@ Use `nerv down --status` to inspect the saved shutdown state.
 
 Re-running `nerv up` resumes the same sessions, so the agents keep their context.
 Members that are already running are asked for a fresh status report instead of
-being restarted. Ghostty tabs that are already open are reused; only missing ones
-are added. `nerv up` refuses to start while a shutdown is
+being restarted. With `--terminal ghostty`, tabs that are already open are reused.
+`nerv up` refuses to start while a shutdown is
 still in progress; finish it with `nerv down`, or cancel it with `nerv down --cancel`.
 
 ### Sessions

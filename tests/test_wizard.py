@@ -81,14 +81,10 @@ def test_ghostty_tabs_hide_tmux_and_never_touch_the_main_session(monkeypatch):
     assert argv[-3:] == ['select-window', '-t', 'lead']
 
 
-def test_default_terminal(monkeypatch, tmp_path):
+def test_default_terminal_is_the_current_one_even_with_ghostty(monkeypatch, tmp_path):
     monkeypatch.setattr(console.sys, 'platform', 'darwin')
     monkeypatch.delenv('SSH_CONNECTION', raising=False)
     monkeypatch.setattr(console.Path, 'home', lambda: tmp_path)
     (tmp_path / 'Applications' / 'Ghostty.app').mkdir(parents=True)
-    assert console.default_terminal() == 'ghostty'
-    monkeypatch.setenv('SSH_CONNECTION', '1.2.3.4 1 5.6.7.8 22')
-    assert console.default_terminal() == 'tmux'
-    monkeypatch.delenv('SSH_CONNECTION')
-    monkeypatch.setattr(console.sys, 'platform', 'linux')
+    assert console.ghostty_available()
     assert console.default_terminal() == 'tmux'

@@ -577,8 +577,8 @@ def build_parser():
     p.add_argument('--only', metavar='IDS', help='Comma-separated members to start')
     p.add_argument('--no-login', action='store_true', help='Do not check or prompt for logins')
     p.add_argument('--terminal', choices=('auto', 'ghostty', 'tmux'),
-                   help='Where to show the team: Ghostty tabs (default on macOS with Ghostty), '
-                        'or a tmux client. Also settable with NERV_TERMINAL.')
+                   help='Where to show the team: this terminal (default, a tmux client) or '
+                        'Ghostty tabs on macOS. Also settable with NERV_TERMINAL.')
     group = p.add_mutually_exclusive_group()
     group.add_argument('--attach', dest='attach', action='store_true', default=None)
     group.add_argument('--no-attach', dest='attach', action='store_false')
@@ -587,8 +587,8 @@ def build_parser():
     p.add_argument('--check', action='store_true', help='Only show login status')
     p = add('attach', cmd_attach, 'Open the running console')
     p.add_argument('--terminal', choices=('auto', 'ghostty', 'tmux'),
-                   help='Where to show the team: Ghostty tabs (default on macOS with Ghostty), '
-                        'or a tmux client. Also settable with NERV_TERMINAL.')
+                   help='Where to show the team: this terminal (default, a tmux client) or '
+                        'Ghostty tabs on macOS. Also settable with NERV_TERMINAL.')
     p = add('down', cmd_down, 'Safely stop the team (members finish and hand off first)')
     p.add_argument('--force', action='store_true', help='Interrupt running turns and stop now')
     p.add_argument('--wait', type=float, default=0, metavar='SECONDS', help='Wait for members to be ready')

@@ -8,6 +8,16 @@
   HTML as rendered, static pages (scripts never run), plus any text file as source.
   `.git`, `.env` files, nerv's runtime state and git-ignored files are not shown.
 
+### Changed
+
+- `nerv up` and `nerv attach` open the team in the terminal they were run from.
+  Ghostty tabs are opt-in with `--terminal ghostty` or `NERV_TERMINAL=ghostty`.
+
+### Fixed
+
+- Codex members failed to start with `invalid_socket_path` on Codex 0.163+, which
+  keeps the app-server socket behind a symlink
+
 ## 0.2.0 (2026-12-03)
 
 ### Added

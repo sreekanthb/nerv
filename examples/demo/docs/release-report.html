@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>pocket-notes 0.3 release report</title>
+<style>
+body{font:15px/1.6 system-ui,-apple-system,sans-serif;max-width:760px;margin:40px auto;padding:0 24px;color:#1d2127}
+h1{font-size:26px;margin-bottom:4px}.sub{color:#5d6670;margin-top:0}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:24px 0}
+.card{border:1px solid #dde2e7;border-radius:10px;padding:14px}.card b{display:block;font-size:28px}
+table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:left;padding:8px;border-bottom:1px solid #dde2e7}
+.ok{color:#1a7f37;font-weight:600}.warn{color:#9a6700;font-weight:600}
+</style>
+</head>
+<body>
+<h1>pocket-notes 0.3</h1>
+<p class="sub">Release report · prepared by Iris for review</p>
+<div class="cards">
+  <div class="card"><b>42</b>tests passing</div>
+  <div class="card"><b>94%</b>store coverage</div>
+  <div class="card"><b>3</b>tasks shipped</div>
+</div>
+<table>
+  <tr><th>Change</th><th>Task</th><th>Status</th></tr>
+  <tr><td>Full-text search with FTS5</td><td>T-2</td><td class="ok">Shipped</td></tr>
+  <tr><td>Tag filters in search</td><td>T-3</td><td class="ok">Shipped</td></tr>
+  <tr><td>HTML export</td><td>T-5</td><td class="warn">In review</td></tr>
+</table>
+<p id="note">This page is static. The script below would replace this sentence; nerv's
+Explorer blocks scripts, so you should still be reading this.</p>
+<script>document.getElementById('note').textContent = 'Scripts ran — the Explorer sandbox failed.';</script>
+</body>
+</html>

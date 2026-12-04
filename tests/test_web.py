@@ -157,3 +157,24 @@ def test_status_includes_the_stop_key(project, server):
     assert json.loads(request(server, 'GET', '/status.json')[1])['stop_key'] is None
     atomic_json(project.runtime_dir / 'console.json', {'port': 1, 'session': 's', 'stop_key': 'C-b Q'})
     assert json.loads(request(server, 'GET', '/status.json')[1])['stop_key'] == 'C-b Q'
+
+
+def test_demo_project_seeds(tmp_path):
+    """examples/demo must keep working as nerv changes (it is used for screenshots)."""
+    import os
+    import shutil
+    import subprocess
+    import sys
+    from pathlib import Path
+    from nerv import project as projects
+    source = Path(__file__).resolve().parents[1] / 'examples' / 'demo'
+    demo = tmp_path / 'demo'
+    shutil.copytree(source, demo, ignore=shutil.ignore_patterns('state'))
+    env = dict(os.environ, PYTHONPATH=str(Path(web.__file__).resolve().parents[1]), NERV_COMMAND='nerv')
+    result = subprocess.run([sys.executable, str(demo / 'seed.py')], env=env, capture_output=True,
+                            text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    project = projects.load(demo)
+    statuses = {t['status'] for t in tasks.list_tasks(project)}
+    assert {'done', 'in_progress', 'review', 'ready', 'proposed'} <= statuses
+    assert tasks.detail(project, 'T-5')['messages']

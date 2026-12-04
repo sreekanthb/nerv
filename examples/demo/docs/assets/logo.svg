@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 90" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <rect x="10" y="12" width="56" height="66" rx="8" stroke="#e0603f" stroke-width="4"/>
+  <path d="M24 32h28M24 45h28M24 58h18" stroke="#e0603f" stroke-width="4"/>
+  <text x="82" y="58" font-family="system-ui,-apple-system,sans-serif" font-size="34" font-weight="700" fill="#e0603f" stroke="none">pocket-notes</text>
+</svg>

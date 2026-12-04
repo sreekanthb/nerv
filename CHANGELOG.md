@@ -16,6 +16,9 @@
   `nerv down`); the dashboard's Team view shows the shortcut. `nerv down --background`
   runs the same detached stop.
 
+- `examples/demo`: a fictional project with a seeded board and a `demo.sh` that
+  runs a relay and the dashboard without starting agents, for testing and screenshots
+
 ### Changed
 
 - `nerv up` and `nerv attach` open the team in the terminal they were run from.

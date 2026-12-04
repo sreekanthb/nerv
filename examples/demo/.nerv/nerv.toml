@@ -1,0 +1,37 @@
+# nerv project configuration. Docs: https://github.com/sreekanthb/nerv
+
+[project]
+name = "pocket-notes"
+# steward = "lead"   # optional: the member allowed to archive tasks
+
+[members.nova]
+name = "Nova"
+runtime = "claude"
+role = "roles/nova.md"
+# cwd = "../nova"   # working directory (a worktree, another repo); default: project root
+# args = []   # extra CLI arguments, e.g. a model flag
+
+[members.atlas]
+name = "Atlas"
+runtime = "codex"
+role = "roles/atlas.md"
+# codex_home = "~/.codex-atlas"   # separate Codex account or profile
+# cwd = "../atlas"   # working directory (a worktree, another repo); default: project root
+# args = []   # extra CLI arguments, e.g. a model flag
+
+[members.iris]
+name = "Iris"
+runtime = "codex"
+role = "roles/iris.md"
+# codex_home = "~/.codex-iris"   # separate Codex account or profile
+# cwd = "../iris"   # working directory (a worktree, another repo); default: project root
+# args = []   # extra CLI arguments, e.g. a model flag
+
+# Groups work like `all` for a subset: `nerv send --to <group> ...`,
+# and each gets its own conversation in the dashboard.
+[groups]
+core = ["atlas", "iris"]
+
+[delivery]
+# max_attempts = 2       # wake-ups per notification before giving up
+# receipt_timeout = 60    # seconds to wait for a read before re-waking

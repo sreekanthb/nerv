@@ -209,6 +209,20 @@ nerv refresh           # restart only the relay and dashboard (e.g. after upgrad
 refused during a shutdown. Stopped delivery resumes only with an explicit `nerv up`
 or `nerv delivery <member> --resume`.
 
+### Try the dashboard without agents
+
+`examples/demo` is a small fictional project (pocket-notes, with a team of Nova,
+Atlas and Iris) for testing, screenshots and recordings. It starts no agents:
+
+```sh
+examples/demo/demo.sh            # reseed the board, run a relay and the dashboard
+                                 # on http://127.0.0.1:8766 (Ctrl-C stops both)
+examples/demo/demo.sh --no-reset # keep the board as you left it
+```
+
+The seed replays an afternoon of work: tasks in every status, subtasks and
+dependencies, handoffs and reviews, chats, and member statuses.
+
 ## How it works
 
 **Members** are declared in `.nerv/nerv.toml`. Each member has its own session,

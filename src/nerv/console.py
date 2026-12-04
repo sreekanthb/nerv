@@ -4,6 +4,7 @@ restarts a member session that is still running."""
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -13,6 +14,10 @@ from nerv import delivery, prompts, relay, runtimes, shutdown, store, tmux
 from nerv.project import atomic_json, nerv_command, read_json
 
 SERVICE_WINDOWS = ('relay', 'dashboard')
+STOP_KEY = 'Q'
+STOP_PROMPT = 'Stop the nerv team? Members finish and hand off first. (y/n)'
+STOP_STARTED = ('Stopping: members are finishing and handing off. The console closes when '
+                'all are ready; `nerv down --status` shows progress.')
 
 
 def _nerv_argv(project, *args):
@@ -23,6 +28,44 @@ def _member_env(project, member):
     env = {'NERV_MEMBER': member.id, 'NERV_ROOT': str(project.root)}
     env.update(member.env)
     return env
+
+
+def install_stop_key(project, session, log=print):
+    """Bind prefix + Q to a safe `nerv down` for this console. Returns the key as
+    tmux names it (e.g. ``C-b Q``), or None if it could not be bound.
+
+    tmux key bindings are server-wide, so the binding only acts in sessions that
+    carry this project's stop command in ``@nerv-down``; elsewhere it shows a hint.
+    The stop runs as a detached process (``down --background``), because the
+    final step kills this tmux session and would otherwise kill itself.
+    """
+    argv = _nerv_argv(project, 'down', '--background')
+    if argv[0] == 'nerv' and shutil.which('nerv'):
+        argv[0] = shutil.which('nerv')  # the tmux server may have a shorter PATH
+    tmux.run('set-option', '-t', f'={session}:', '@nerv-down', shlex.join(argv), check=False)
+    current = tmux.run('list-keys', '-T', 'prefix', STOP_KEY, check=False)
+    if current.returncode == 0 and current.stdout.strip() and '@nerv-down' not in current.stdout:
+        log(f'tmux prefix + {STOP_KEY} is already bound to something else; stop the team with `nerv down`')
+        return None
+    # confirm-before expands formats in its template, hence ##{...}: run-shell
+    # receives #{@nerv-down} and expands it itself, so the command is never reparsed.
+    bound = tmux.run('bind-key', '-T', 'prefix', STOP_KEY, 'if-shell', '-F', '#{@nerv-down}',
+                     f'confirm-before -p "{STOP_PROMPT}" '
+                     f'"run-shell -b \\"##{{@nerv-down}}\\" ; display-message \\"{STOP_STARTED}\\""',
+                     'display-message "Not a nerv console: prefix + Q stops a nerv team from its own session"',
+                     check=False)
+    if bound.returncode != 0:
+        return None
+    prefix = tmux.run('show-options', '-gv', 'prefix', check=False).stdout.strip() or 'C-b'
+    return f'{prefix} {STOP_KEY}'
+
+
+def _status_line(project, stop_key):
+    prefix = stop_key.split()[0] if stop_key else 'C-b'
+    parts = [f'nerv · {project.name}', f'{prefix} w: members', f'{prefix} d: detach']
+    if stop_key:
+        parts.append(f'{stop_key}: stop team')
+    return ' · '.join(parts)
 
 
 def check(project):
@@ -66,7 +109,6 @@ def up(project, *, port=8765, only=None, skip=(), log=print):
     relay_argv = _nerv_argv(project, 'relay')
     if windows is None:
         tmux.new_session(session, 'dashboard', dashboard, cwd=project.root)
-        tmux.set_status(session, f'nerv · {project.name} · C-b w: members · C-b d: detach')
         windows = tmux.windows(session)
         log(f'Started tmux session {session}')
     elif 'dashboard' not in windows:
@@ -74,7 +116,10 @@ def up(project, *, port=8765, only=None, skip=(), log=print):
     elif windows['dashboard']['dead']:
         tmux.respawn(session, 'dashboard', dashboard, cwd=project.root)
     _ensure_relay(project, session, windows, relay_argv)
-    atomic_json(project.runtime_dir / 'console.json', {'port': port, 'session': session})
+    stop_key = install_stop_key(project, session, log)
+    tmux.set_status(session, _status_line(project, stop_key))
+    atomic_json(project.runtime_dir / 'console.json', {'port': port, 'session': session,
+                                                       'stop_key': stop_key})
     summary = {}
     selected = [m for m in project.members.values() if not only or m.id in only]
     bindings = project.bindings()
@@ -163,7 +208,10 @@ def refresh(project, *, port=None, check_only=False, log=print):
         tmux.respawn(session, 'relay', relay_argv, cwd=project.root)  # -k ends the old relay first
     else:
         tmux.new_window(session, 'relay', relay_argv, cwd=project.root)
-    atomic_json(project.runtime_dir / 'console.json', {'port': port, 'session': session})
+    stop_key = install_stop_key(project, session, log)
+    tmux.set_status(session, _status_line(project, stop_key))
+    atomic_json(project.runtime_dir / 'console.json', {'port': port, 'session': session,
+                                                       'stop_key': stop_key})
     deadline = time.monotonic() + 8
     while not relay.status(project)['running'] and time.monotonic() < deadline:
         time.sleep(0.1)
@@ -186,6 +234,8 @@ def attach(project, *, terminal='auto'):
         return open_ghostty(project)
     if terminal == 'none':
         return
+    stop_key = install_stop_key(project, session, log=lambda *_: None)  # e.g. after a tmux restart
+    tmux.set_status(session, _status_line(project, stop_key))
     operation = 'switch-client' if os.environ.get('TMUX') else 'attach-session'
     argv = [*tmux.base(), operation, '-t', '=' + session]
     os.execvp(argv[0], argv)

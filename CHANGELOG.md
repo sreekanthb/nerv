@@ -12,6 +12,10 @@
   the tasks it blocks, plus one activity timeline of every change and every
   message filed under the task, with read receipts
 
+- `Ctrl-b Q` in the console stops the team safely (confirm, then a background
+  `nerv down`); the dashboard's Team view shows the shortcut. `nerv down --background`
+  runs the same detached stop.
+
 ### Changed
 
 - `nerv up` and `nerv attach` open the team in the terminal they were run from.

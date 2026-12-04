@@ -139,3 +139,60 @@ def test_down_closes_ghostty_tabs_after_tmux_stops(running, monkeypatch):
     shutdown.finish(project, force=True)
     assert events == ['read ttys', 'kill ' + session, 'kill ' + session + '-builder',
                       ('close', {'/dev/ttys9'})]
+
+
+@pytest.fixture
+def tmux_server(monkeypatch):
+    import shutil
+    import uuid
+    if not shutil.which('tmux'):
+        pytest.skip('tmux is not installed')
+    monkeypatch.setenv('NERV_TMUX_SOCKET', 'nerv-test-' + uuid.uuid4().hex[:8])
+    yield
+    tmux.run('kill-server', check=False)
+
+
+def test_stop_key_is_bound_only_for_the_nerv_session(project, tmux_server):
+    from nerv import console
+    session = project.session_name()
+    tmux.run('new-session', '-d', '-s', session, 'sleep 60')
+    key = console.install_stop_key(project, session, log=lambda *_: None)
+    assert key and key.endswith(' Q')
+    stored = tmux.run('show-options', '-t', f'={session}:', '-v', '@nerv-down').stdout.strip()
+    assert stored.endswith(f"--root {project.root} down --background")
+    binding = tmux.run('list-keys', '-T', 'prefix', 'Q').stdout
+    assert 'if-shell -F "#{@nerv-down}"' in binding and 'confirm-before' in binding
+    assert '##{@nerv-down}' in binding  # confirm-before expands formats once
+    assert console.install_stop_key(project, session, log=lambda *_: None) == key  # idempotent
+
+
+def test_stop_key_never_replaces_a_users_binding(project, tmux_server):
+    from nerv import console
+    session = project.session_name()
+    tmux.run('new-session', '-d', '-s', session, 'sleep 60')
+    tmux.run('bind-key', '-T', 'prefix', 'Q', 'display-message', 'mine')
+    notes = []
+    assert console.install_stop_key(project, session, log=notes.append) is None
+    assert 'mine' in tmux.run('list-keys', '-T', 'prefix', 'Q').stdout and notes
+
+
+def test_down_background_detaches_once(project, monkeypatch, capsys):
+    import os
+    import subprocess
+    from nerv import cli
+    started = []
+
+    class Process:
+        pid = os.getpid()  # a live pid, so a second press sees it running
+
+    def popen(argv, **options):
+        started.append((argv, options))
+        return Process()
+    monkeypatch.setattr(subprocess, 'Popen', popen)
+    assert cli.main(['--root', str(project.root), 'down', '--background']) == 0
+    argv, options = started[0]
+    assert argv[-3:] == ['down', '--wait', str(cli.BACKGROUND_WAIT)]
+    assert options['start_new_session'] is True and options['stdin'] is subprocess.DEVNULL
+    assert 'started in the background' in capsys.readouterr().out
+    assert cli.main(['--root', str(project.root), 'down', '--background']) == 0
+    assert len(started) == 1 and 'already running' in capsys.readouterr().out

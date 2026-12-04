@@ -140,6 +140,9 @@ codex_home = "~/.codex-2"   # nerv up asks you to log in here the first time
 `nerv up` opens the team in the terminal you ran it from, as a tmux client with a
 window per member plus `relay` and `dashboard` (`Ctrl-b w` to switch, `Ctrl-b d` to
 detach). Detaching never stops an agent; `nerv attach` brings the view back.
+`Ctrl-b Q` stops the team safely: it asks to confirm, then runs `nerv down` in the
+background, so members finish and hand off before the console closes. The key only
+acts in nerv's own session and never replaces a `Q` binding you already have.
 
 On macOS, `--terminal ghostty` (or `NERV_TERMINAL=ghostty`) opens one Ghostty window
 with a tab per member instead, with tmux kept out of sight: no status bar, no

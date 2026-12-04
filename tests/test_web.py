@@ -150,3 +150,10 @@ def test_task_page_has_history_links_and_messages(project, server):
     assert request(server, 'GET', '/api/task?id=T-9')[0] == 404
     assert request(server, 'GET', '/api/task?id=../x')[0] == 400
     assert request(server, 'GET', '/api/task')[0] == 400
+
+
+def test_status_includes_the_stop_key(project, server):
+    from nerv.project import atomic_json
+    assert json.loads(request(server, 'GET', '/status.json')[1])['stop_key'] is None
+    atomic_json(project.runtime_dir / 'console.json', {'port': 1, 'session': 's', 'stop_key': 'C-b Q'})
+    assert json.loads(request(server, 'GET', '/status.json')[1])['stop_key'] == 'C-b Q'

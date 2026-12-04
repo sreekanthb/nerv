@@ -48,6 +48,9 @@ def snapshot(project):
             'note': reported.get('note', ''), 'reported_at': reported.get('updated_at'),
             'delivery': {'transport': cache.get('transport'), 'pending': cache.get('pending'),
                          'checked_at': cache.get('checked_at')}})
+    console = read_json(project.runtime_dir / 'console.json', {}) or {}
+    stop_key = console.get('stop_key')
+    result['stop_key'] = stop_key if isinstance(stop_key, str) and len(stop_key) <= 32 else None
     state = shutdown.read_state(project)
     if state:
         result['shutdown'] = {'phase': state.get('phase'), 'requested_at': state.get('requested_at'),

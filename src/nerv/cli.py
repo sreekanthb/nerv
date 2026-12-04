@@ -216,9 +216,41 @@ def cmd_attach(ctx):
     _show(console, ctx)
 
 
+BACKGROUND_WAIT = 1800
+
+
+def _down_in_background(project):
+    """Start a safe `nerv down --wait` detached from tmux and return at once. Used by
+    the console's stop key: the last step of a shutdown kills the tmux session the
+    key was pressed in, which would kill a stop running inside it."""
+    import shlex
+    import subprocess
+    from nerv.project import nerv_command
+    pid_path = project.runtime_dir / 'down.pid'
+    try:
+        pid = int(pid_path.read_text().strip())
+        os.kill(pid, 0)
+    except (OSError, ValueError):
+        pass
+    else:
+        return f'A background shutdown is already running (pid {pid}); see `nerv down --status`.'
+    project.runtime_dir.mkdir(parents=True, exist_ok=True)
+    argv = [*shlex.split(nerv_command()), '--root', str(project.root), 'down',
+            '--wait', str(BACKGROUND_WAIT)]
+    with open(project.runtime_dir / 'down.log', 'a', encoding='utf-8') as log:
+        process = subprocess.Popen(argv, cwd=project.root, stdin=subprocess.DEVNULL, stdout=log,
+                                   stderr=subprocess.STDOUT, start_new_session=True)
+    pid_path.write_text(str(process.pid))
+    return (f'Shutdown started in the background (pid {process.pid}); members finish and hand off '
+            f'first. Progress: `nerv down --status`.')
+
+
 def cmd_down(ctx):
     from nerv import shutdown
     p = ctx.project
+    if ctx.args.background:
+        print(_down_in_background(p))
+        return
     if ctx.args.cancel:
         ctx.output(shutdown.cancel(p), lambda s: print(f"Shutdown {s['id']} cancelled; delivery resumes."))
         return
@@ -594,6 +626,8 @@ def build_parser():
     p.add_argument('--wait', type=float, default=0, metavar='SECONDS', help='Wait for members to be ready')
     p.add_argument('--status', action='store_true')
     p.add_argument('--cancel', action='store_true')
+    p.add_argument('--background', action='store_true',
+                   help='Run the safe shutdown detached from the console (used by its stop key)')
     p = add('ready', cmd_ready, 'Member: confirm you are ready for a shutdown request')
     p.add_argument('request')
     p.add_argument('--note')

@@ -129,3 +129,24 @@ def test_explorer_hides_git_ignored_files(project, server):
     names = [e['name'] for e in json.loads(request(server, 'GET', '/api/files')[1])['entries']]
     assert 'build' not in names and 'debug.log' not in names
     assert request(server, 'GET', '/raw/build/out.html')[0] == 404
+
+
+def test_task_page_has_history_links_and_messages(project, server):
+    from nerv import board
+    tasks.set_task(project, 'lead', title='Parser', assignee='builder', next_action='Handle unicode')
+    tasks.set_task(project, 'lead', title='Lexer', assignee='builder', parent='T-1')
+    tasks.set_task(project, 'lead', 'T-1', depends_on=['T-2'])
+    tasks.set_task(project, 'builder', 'T-1', status_value='in_progress')
+    board.report(project, 'builder', 'busy', task='T-1', note='writing tests')
+    status, data = request(server, 'GET', '/api/task?id=T-1')
+    task = json.loads(data)
+    assert status == 200 and task['next_action'] == 'Handle unicode'
+    assert task['created_by'] == 'lead' and len(task['history']) == 3
+    assert task['depends_on'][0]['id'] == 'T-2' and task['working'][0]['member'] == 'builder'
+    child = json.loads(request(server, 'GET', '/api/task?id=T-2')[1])
+    assert child['parent']['id'] == 'T-1' and child['dependents'][0]['id'] == 'T-1'
+    offers = [m for m in child['messages'] if m['kind'] == 'task']
+    assert offers and offers[0]['to'] == ['builder'] and offers[0]['seen_by'] == []
+    assert request(server, 'GET', '/api/task?id=T-9')[0] == 404
+    assert request(server, 'GET', '/api/task?id=../x')[0] == 400
+    assert request(server, 'GET', '/api/task')[0] == 400

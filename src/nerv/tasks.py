@@ -230,6 +230,48 @@ def get(project, task_id):
         return task
 
 
+MESSAGE_LIMIT = 200
+
+
+def detail(project, task_id):
+    """Everything the dashboard's task page shows: the task, its history, the tasks
+    around it, who reports working on it, and the messages filed under it."""
+    if not isinstance(task_id, str) or not TASK_ID.fullmatch(task_id):
+        raise ValueError('Unknown task: ' + str(task_id))
+    task = get(project, task_id)
+    with store.connection(project) as db:
+        def brief(ids):
+            rows = []
+            for other in ids:
+                row = db.execute('SELECT id, title, status, assignee, archived_at FROM tasks WHERE id=?',
+                                 (other,)).fetchone()
+                if row is not None:
+                    rows.append(dict(row))
+            return rows
+        task['parent'] = brief([task['parent_id']])[0] if task['parent_id'] else None
+        task['subtasks'] = brief(task['subtasks'])
+        task['depends_on'] = brief(task['depends_on'])
+        task['dependents'] = brief(r[0] for r in db.execute(
+            'SELECT task_id FROM task_deps WHERE depends_on=? ORDER BY task_id', (task_id,)))
+        task['working'] = [dict(r) for r in db.execute(
+            'SELECT member, state, note, updated_at FROM member_status WHERE task_id=? ORDER BY member',
+            (task_id,))]
+        rows = db.execute('SELECT * FROM messages WHERE task_id=? ORDER BY seq DESC LIMIT ?',
+                          (task_id, MESSAGE_LIMIT + 1)).fetchall()
+        messages = []
+        for row in reversed(rows[:MESSAGE_LIMIT]):
+            message = store.message_dict(db, row)
+            message['seen_by'] = [r[0] for r in db.execute(
+                'SELECT member FROM seen WHERE message_id=? ORDER BY member', (row['id'],))]
+            message.pop('meta', None)
+            messages.append(message)
+        task['messages'] = messages
+        task['messages_truncated'] = len(rows) > MESSAGE_LIMIT
+    if task['history']:
+        task['created_by'] = task['history'][0]['actor']
+    return task
+
+
 def archive(project, actor, task_ids, *, restore=False):
     """Hide finished or abandoned tasks from the board; history is kept."""
     actor = 'user' if actor == 'user' else project.identity(actor)

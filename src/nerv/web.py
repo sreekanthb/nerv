@@ -122,6 +122,8 @@ def handler_type(project):
                 self._json(200, snapshot(project))
             elif path == '/api/chat':
                 self._chat_history()
+            elif path == '/api/task':
+                self._task()
             elif path == '/api/files':
                 self._files()
             elif path.startswith('/raw/'):
@@ -146,6 +148,24 @@ def handler_type(project):
                 self._json(503, {'error': 'Board unavailable'})
                 return
             self._json(200, result)
+
+        def _task(self):
+            try:
+                query = parse_qs(urlsplit(self.path).query, keep_blank_values=True, max_num_fields=1)
+                if set(query) != {'id'} or len(query['id']) != 1:
+                    raise ValueError()
+                task_id = query['id'][0]
+                if not tasks.TASK_ID.fullmatch(task_id):
+                    raise ValueError()
+            except ValueError:
+                self._json(400, {'error': 'Invalid task id'})
+                return
+            try:
+                self._json(200, tasks.detail(project, task_id))
+            except ValueError:
+                self._json(404, {'error': 'Unknown task'})
+            except (OSError, sqlite3.Error):
+                self._json(503, {'error': 'Board unavailable'})
 
         def _files(self):
             try:

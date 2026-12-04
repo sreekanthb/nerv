@@ -7,6 +7,10 @@
 - Explorer tab in the dashboard: browse the project's files and view Markdown and
   HTML as rendered, static pages (scripts never run), plus any text file as source.
   `.git`, `.env` files, nerv's runtime state and git-ignored files are not shown.
+- A page per task (`#tasks/T-1`, or click a task on the board): details, status,
+  priority, owner, who reports working on it, parent, subtasks, dependencies and
+  the tasks it blocks, plus one activity timeline of every change and every
+  message filed under the task, with read receipts
 
 ### Changed
 

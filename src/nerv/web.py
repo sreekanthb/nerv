@@ -1,8 +1,11 @@
-"""Local dashboard: team status, task board and chat on 127.0.0.1 only.
+"""Local dashboard: team status, task board, chat and a read-only file explorer
+on 127.0.0.1 only.
 
 The browser can read status and send chats as ``user``; it can never act as a
 member. Requests are checked for a loopback client, an exact Host header and a
-same-origin Origin; chat writes also need a custom header (CSRF guard).
+same-origin Origin; chat writes also need a custom header (CSRF guard). Project
+files are served under ``/raw/`` with a CSP sandbox that blocks every script, so
+HTML and SVG files render as static pages.
 """
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
@@ -10,14 +13,17 @@ import ipaddress
 import json
 import re
 import sqlite3
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 import uuid
 
-from nerv import board, chat, relay, shutdown, store, tasks
+from nerv import board, chat, explorer, relay, shutdown, store, tasks
 from nerv.project import read_json
 
 BODY_LIMIT = 65536
 SERVICE = 'nerv-dashboard'
+RAW_POLICY = ("sandbox allow-same-origin allow-popups; default-src 'none'; script-src 'none'; "
+              "img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https:; "
+              "font-src 'self' data: https:; media-src 'self' data:; frame-ancestors 'self'")
 
 
 def snapshot(project):
@@ -71,12 +77,14 @@ def handler_type(project):
         def log_message(self, *args):
             pass
 
-        def _send(self, status, content, kind):
+        def _send(self, status, content, kind, raw=False):
             self.send_response(status)
             self.send_header('Content-Type', kind)
             self.send_header('Cache-Control', 'no-store')
             self.send_header('X-Content-Type-Options', 'nosniff')
-            self.send_header('X-Frame-Options', 'DENY')
+            self.send_header('X-Frame-Options', 'SAMEORIGIN' if raw else 'DENY')
+            if raw:
+                self.send_header('Content-Security-Policy', RAW_POLICY)
             self.send_header('Referrer-Policy', 'no-referrer')
             self.send_header('Content-Length', str(len(content)))
             self.end_headers()
@@ -114,6 +122,10 @@ def handler_type(project):
                 self._json(200, snapshot(project))
             elif path == '/api/chat':
                 self._chat_history()
+            elif path == '/api/files':
+                self._files()
+            elif path.startswith('/raw/'):
+                self._raw(path[len('/raw/'):])
             else:
                 self._json(404, {'error': 'Not found'})
 
@@ -134,6 +146,36 @@ def handler_type(project):
                 self._json(503, {'error': 'Board unavailable'})
                 return
             self._json(200, result)
+
+        def _files(self):
+            try:
+                query = parse_qs(urlsplit(self.path).query, keep_blank_values=True, max_num_fields=1)
+                if set(query) - {'path'} or any(len(v) != 1 for v in query.values()):
+                    raise explorer.NotAllowed()
+                self._json(200, explorer.list_dir(project, query.get('path', [''])[0]))
+            except (explorer.NotAllowed, ValueError):
+                self._json(400, {'error': 'Invalid path'})
+            except (FileNotFoundError, NotADirectoryError):
+                self._json(404, {'error': 'Not found'})
+            except OSError:
+                self._json(503, {'error': 'Folder unavailable'})
+
+        def _raw(self, encoded):
+            try:
+                content, kind = explorer.read_file(project, unquote(encoded, errors='strict'))
+            except explorer.TooLarge:
+                self._json(413, {'error': 'File too large to preview'})
+                return
+            except (explorer.NotAllowed, ValueError):
+                self._json(400, {'error': 'Invalid path'})
+                return
+            except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+                self._json(404, {'error': 'Not found'})
+                return
+            except OSError:
+                self._json(503, {'error': 'File unavailable'})
+                return
+            self._send(200, content, kind, raw=True)
 
         def do_POST(self):
             self.close_connection = True

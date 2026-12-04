@@ -149,7 +149,9 @@ Closing a tab never stops an agent, and `nerv attach` reopens or focuses the tab
 
 Elsewhere, for example on Linux or over SSH, `nerv up` attaches a plain tmux client
 (`Ctrl-b w` to switch, `Ctrl-b d` to detach). Choose with `--terminal ghostty|tmux`,
-or set `NERV_TERMINAL`. The dashboard runs at <http://127.0.0.1:8765>.
+or set `NERV_TERMINAL`. The dashboard runs at <http://127.0.0.1:8765>, with Team,
+Tasks, Chat and a read-only Explorer that renders the project's Markdown and HTML
+files as static pages.
 
 Give the team work from your own shell or the dashboard:
 
@@ -320,7 +322,9 @@ Tools: `brief`, `inbox`, `ack`, `mark_seen`, `send`, `show_message`, `list_tasks
 
 nerv is a local, single-user tool. The board is a file in your project, the
 dashboard binds to 127.0.0.1 only and checks Host, Origin and a CSRF header, and nerv
-stores no credentials. **Member identity is a cooperative convention, not an
+stores no credentials. The Explorer serves project files under a CSP sandbox with
+scripts disabled, and never serves `.git`, `.env`, nerv's runtime state or git-ignored
+files. **Member identity is a cooperative convention, not an
 authentication boundary.** Any process running as your user can act as any member.
 Message bodies are treated as data: wake-up prompts never include them, except
 short chat previews that are explicitly labeled as untrusted.

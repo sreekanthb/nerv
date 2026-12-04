@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Explorer tab in the dashboard: browse the project's files and view Markdown and
+  HTML as rendered, static pages (scripts never run), plus any text file as source.
+  `.git`, `.env` files, nerv's runtime state and git-ignored files are not shown.
+
 ## 0.2.0 (2026-12-03)
 
 ### Added

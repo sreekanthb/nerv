@@ -66,3 +66,66 @@ def test_chat_rejects_unknown_recipients_and_fields(project, server):
 
 def test_wrong_host_is_refused(project, server):
     assert request(server, 'GET', '/status.json', headers={'Host': 'evil.test'})[0] == 403
+
+
+def explorer_files(project):
+    root = project.root
+    (root / 'docs').mkdir()
+    (root / 'docs' / 'guide.md').write_text('# Guide\n')
+    (root / 'site.html').write_text('<h1>Hi</h1><script>alert(1)</script>')
+    (root / '.env').write_text('SECRET=1')
+    (root / '.git').mkdir()
+    (root / '.git' / 'config').write_text('[core]')
+    (root.parent / 'secret.txt').write_text('nope')
+    (root / 'outside').symlink_to(root.parent)
+    return root
+
+
+def test_explorer_lists_visible_files_only(project, server):
+    explorer_files(project)
+    status, data = request(server, 'GET', '/api/files')
+    names = [e['name'] for e in json.loads(data)['entries']]
+    assert status == 200 and 'docs' in names and 'site.html' in names
+    assert not {'.env', '.git', 'outside'} & set(names)
+    assert '.nerv' in names
+    status, data = request(server, 'GET', '/api/files?path=.nerv')
+    assert 'state' not in [e['name'] for e in json.loads(data)['entries']]
+    status, data = request(server, 'GET', '/api/files?path=docs')
+    assert [e['path'] for e in json.loads(data)['entries']] == ['docs/guide.md']
+
+
+def test_explorer_serves_files_in_a_script_free_sandbox(project, server):
+    explorer_files(project)
+    port = server.server_address[1]
+    connection = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
+    connection.request('GET', '/raw/site.html', headers={'Host': f'127.0.0.1:{port}'})
+    response = connection.getresponse()
+    assert response.status == 200 and b'<h1>Hi</h1>' in response.read()
+    policy = response.getheader('Content-Security-Policy')
+    assert policy.startswith('sandbox ') and 'allow-scripts' not in policy and "script-src 'none'" in policy
+    assert response.getheader('X-Frame-Options') == 'SAMEORIGIN'
+    connection.close()
+    status, data = request(server, 'GET', '/raw/docs/guide.md')
+    assert status == 200 and data == b'# Guide\n'
+    assert request(server, 'GET', '/status.json')[0] == 200
+
+
+@pytest.mark.parametrize('path', ['/raw/.env', '/raw/.git/config', '/raw/../app/site.html',
+                                  '/raw/%2e%2e/app/site.html', '/raw/outside/secret.txt',
+                                  '/raw/.nerv/state/sessions.json', '/raw/docs', '/raw/missing.md'])
+def test_explorer_refuses_private_and_outside_paths(project, server, path):
+    explorer_files(project)
+    assert request(server, 'GET', path)[0] in (400, 404)
+
+
+def test_explorer_hides_git_ignored_files(project, server):
+    import subprocess
+    root = explorer_files(project)
+    subprocess.run(['git', 'init', '-q', str(root)], check=True)
+    (root / '.gitignore').write_text('build/\n*.log\n')
+    (root / 'build').mkdir()
+    (root / 'build' / 'out.html').write_text('x')
+    (root / 'debug.log').write_text('x')
+    names = [e['name'] for e in json.loads(request(server, 'GET', '/api/files')[1])['entries']]
+    assert 'build' not in names and 'debug.log' not in names
+    assert request(server, 'GET', '/raw/build/out.html')[0] == 404

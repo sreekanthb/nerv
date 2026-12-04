@@ -266,3 +266,42 @@ def test_member_cwd_moves_the_session_and_adds_board_access(project, tmp_path):
     lead = replace(project.members['lead'], cwd=str(elsewhere))
     argv, _ = claude.launch(project, lead, {'thread': str(uuid.uuid4())}, fresh=True)
     assert argv[argv.index('--add-dir') + 1] == str(project.state_dir)
+
+
+def test_codex_control_socket_follows_codex_symlink(tmp_path, monkeypatch):
+    import os
+    import shutil
+    import socket as sockets
+    import tempfile
+    from pathlib import Path
+    from types import SimpleNamespace
+    from nerv.runtimes import codex
+    short = Path(tempfile.mkdtemp(dir='/tmp'))  # AF_UNIX paths are short on macOS
+    try:
+        os.chmod(short, 0o700)
+        home = tmp_path / 'codex'
+        (home / 'app-server-control').mkdir(parents=True)
+        link = home / 'app-server-control' / 'app-server-control.sock'
+        member = SimpleNamespace(codex_home=str(home))
+        assert codex.control_socket(member) is None
+        target = short / 'd'
+        server = sockets.socket(sockets.AF_UNIX, sockets.SOCK_STREAM)
+        server.bind(str(target))
+        link.symlink_to(target)
+        assert codex.control_socket(member) == target.resolve()
+        assert codex.ensure_daemon(member) == 'existing'
+        server.close()
+        target.unlink()
+        assert codex.control_socket(member) is None  # dangling: the daemon is gone
+        target.write_text('not a socket')
+        with pytest.raises(codex.SessionControlError, match='invalid_socket_path'):
+            codex.control_socket(member)
+        target.unlink()
+        server = sockets.socket(sockets.AF_UNIX, sockets.SOCK_STREAM)
+        server.bind(str(target))
+        os.chmod(short, 0o777)  # others could swap the socket
+        with pytest.raises(codex.SessionControlError, match='invalid_socket_path'):
+            codex.control_socket(member)
+        server.close()
+    finally:
+        shutil.rmtree(short, ignore_errors=True)

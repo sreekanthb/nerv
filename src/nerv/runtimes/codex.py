@@ -90,15 +90,47 @@ def after_login(member):
                        stderr=subprocess.DEVNULL, timeout=30, check=False)
 
 
-def ensure_daemon(member, timeout=15):
-    """Start the member's app-server daemon if its control socket is missing."""
+def _private_socket(path):
+    """A socket we own, in a folder no one else can write to."""
+    info, folder = path.lstat(), path.parent.lstat()
+    uid = os.getuid()
+    return (stat.S_ISSOCK(info.st_mode) and info.st_uid == uid and stat.S_ISDIR(folder.st_mode)
+            and folder.st_uid == uid and not folder.st_mode & (stat.S_IWGRP | stat.S_IWOTH))
+
+
+def control_socket(member):
+    """The daemon's control socket, or None when no daemon is running.
+
+    Codex 0.16x keeps the socket in a short private temp folder and leaves a
+    symlink to it in CODEX_HOME; older versions put the socket there directly.
+    A dangling link means the daemon is gone. Anything else is refused.
+    """
     path = socket_path(member)
     try:
-        if stat.S_ISSOCK(path.lstat().st_mode):
-            return 'existing'
-        raise SessionControlError('invalid_socket_path')
+        info = path.lstat()
     except FileNotFoundError:
+        return None
+    if stat.S_ISLNK(info.st_mode):
+        if info.st_uid != os.getuid():
+            raise SessionControlError('invalid_socket_path')
+        try:
+            path = path.resolve(strict=True)
+        except FileNotFoundError:
+            return None
+        except (OSError, RuntimeError):
+            raise SessionControlError('invalid_socket_path') from None
+    try:
+        if _private_socket(path):
+            return path
+    except OSError:
         pass
+    raise SessionControlError('invalid_socket_path')
+
+
+def ensure_daemon(member, timeout=15):
+    """Start the member's app-server daemon if its control socket is missing."""
+    if control_socket(member) is not None:
+        return 'existing'
     env = dict(os.environ, CODEX_HOME=str(home(member)))
     try:
         result = subprocess.run(['codex', 'app-server', 'daemon', 'start'], env=env,
@@ -109,7 +141,7 @@ def ensure_daemon(member, timeout=15):
     if result.returncode != 0:
         raise SessionControlError('daemon_start_failed')
     deadline = time.monotonic() + 5
-    while not path.exists():
+    while control_socket(member) is None:
         if time.monotonic() >= deadline:
             raise SessionControlError('daemon_socket_unavailable')
         time.sleep(0.05)

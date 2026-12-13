@@ -600,7 +600,7 @@ def build_parser():
     p.add_argument('--name', help='Project name (default: directory name)')
     p.add_argument('--member', action='append', metavar='ID=RUNTIME',
                    help='Team member, e.g. --member lead=claude --member builder=codex (repeatable). '
-                        'Without --member, init asks for members one by one.')
+                        'In a terminal, init offers members from ~/.nerv/config.toml or asks for them individually.')
     p.add_argument('--no-input', action='store_true',
                    help='Never prompt; use --member or the default team')
     add('doctor', cmd_doctor, 'Check the installation, runtimes and sessions')

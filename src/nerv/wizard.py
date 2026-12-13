@@ -1,7 +1,9 @@
-"""Interactive ``nerv init``: asks for the project and its members one by one."""
+"""Interactive team selection and setup for ``nerv init``."""
+from pathlib import Path
 import shutil
+import tomllib
 
-from nerv.project import RUNTIMES
+from nerv.project import ConfigError, NERV_DIR, RUNTIMES, parse_config
 from nerv.scaffold import validate_id
 
 CLI = {'claude': 'claude', 'codex': 'codex', 'opencode': 'opencode'}
@@ -47,13 +49,56 @@ def installed():
     return [r for r in RUNTIMES if shutil.which(CLI[r])]
 
 
-def run(root, *, ask=input, say=print):
-    """Ask for everything ``scaffold.init`` needs. Returns (name, team, groups)."""
-    p = Prompter(ask, say)
-    found = installed()
-    say('Set up a nerv team. Press Enter to accept the [default]; Ctrl-C to cancel.')
-    say('Agent CLIs found: ' + (', '.join(found) if found else 'none (install codex, claude or opencode)'))
-    name = p.text('Project name', root.name)
+def _saved_members(path):
+    try:
+        with path.open('rb') as handle:
+            data = tomllib.load(handle)
+    except FileNotFoundError:
+        return []
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
+        raise ConfigError(f'{path}: {error}') from None
+    raw = data.get('members', {})
+    if data.keys() - {'members'} or not isinstance(raw, dict):
+        raise ConfigError(f'{path}: define saved members in [members.<id>] tables')
+    team = []
+    for ident, spec in raw.items():
+        if not isinstance(spec, dict):
+            raise ConfigError(f'{path}: [members.{ident}] must be a table')
+        if 'role' in spec:
+            raise ConfigError(f'{path}: use template to choose a starter role for {ident}')
+        template = spec.pop('template', ident if ident in TEMPLATES else 'peer')
+        if not isinstance(template, str) or template not in TEMPLATES:
+            raise ConfigError(f'{path}: [members.{ident}] template must be one of {", ".join(TEMPLATES)}')
+        team.append({**spec, 'id': ident, 'template': 'member' if template == 'blank' else template})
+    try:
+        parse_config(path.parent, data)
+    except ConfigError as error:
+        raise ConfigError(f'{path}: {error}') from None
+    return team
+
+
+def _pick_members(p, saved):
+    numbers = {}
+    for index, member in enumerate(saved, 1):
+        ident = member['id']
+        numbers[str(index)] = ident
+        details = [member['runtime']]
+        if member.get('codex_home'):
+            details.append(member['codex_home'])
+        p.say(f'  {index}. {ident} ({", ".join(details)})')
+    while True:
+        answer = p.text('Which members? Enter numbers or IDs separated by commas', 'all').lower()
+        if answer == 'all':
+            return saved
+        tokens = [value.strip() for value in answer.split(',')]
+        chosen = {numbers.get(token, token) for token in tokens}
+        if chosen.issubset(numbers.values()):
+            return [member for member in saved if member['id'] in chosen]
+        p.say('  Choose a listed number or member ID for each entry, or enter all.')
+
+
+def _manual_team(p, found):
+    say = p.say
     team, codex_homes = [], []
     while True:
         number = len(team) + 1
@@ -87,6 +132,25 @@ def run(root, *, ask=input, say=print):
         say(f'  Added {ident} ({runtime}).')
         if not p.yes('\nAdd another member?', default=len(team) < 2):
             break
+    return team
+
+
+def run(root, *, ask=input, say=print):
+    """Ask for everything ``scaffold.init`` needs. Returns (name, team, groups)."""
+    p = Prompter(ask, say)
+    path = Path.home() / NERV_DIR / 'config.toml'
+    saved = _saved_members(path)
+    found = installed()
+    say('Set up a nerv team. Press Enter to accept the [default]; Ctrl-C to cancel.')
+    say('Agent CLIs found: ' + (', '.join(found) if found else 'none (install codex, claude or opencode)'))
+    name = p.text('Project name', root.name)
+    if saved:
+        noun = 'member' if len(saved) == 1 else 'members'
+        say(f'Found {len(saved)} saved {noun} in {path}.')
+        team = _pick_members(p, saved)
+    else:
+        say(f'Found 0 saved members. Add [members.<id>] entries to {path} to reuse them.')
+        team = _manual_team(p, found)
     groups = {}
     if len(team) > 2 and p.yes('Define groups (named subsets for messages and chat)?', default=False):
         ids = [m['id'] for m in team]

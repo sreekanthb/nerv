@@ -1,3 +1,5 @@
+from io import StringIO
+from pathlib import Path
 import shlex
 
 import pytest
@@ -20,6 +22,83 @@ def scripted(answers):
 @pytest.fixture
 def all_installed(monkeypatch):
     monkeypatch.setattr(wizard, 'installed', lambda: ['codex', 'claude', 'opencode'])
+
+
+@pytest.fixture(autouse=True)
+def home_config(monkeypatch, tmp_path):
+    home = tmp_path / 'home'
+    (home / '.nerv').mkdir(parents=True)
+    monkeypatch.setattr(Path, 'home', lambda: home)
+    return home / '.nerv/config.toml'
+
+
+def test_init_selects_saved_members(tmp_path, home_config, monkeypatch, capsys):
+    roster = '''[members.ada]
+runtime = "claude"
+name = "Ada"
+template = "lead"
+args = ["--model", "opus"]
+env = { "example.key" = "two words" }
+
+[members.bob]
+runtime = "opencode"
+
+[members.cal]
+runtime = "codex"
+codex_home = "~/.codex-work"
+cwd = "../cal"
+'''
+    home_config.write_text(roster)
+    root = tmp_path / 'app'
+    root.mkdir()
+    stdin = StringIO('\n0,ada\n3,unknown\nada,3\n\n')
+    monkeypatch.setattr('sys.stdin', stdin)
+    monkeypatch.setattr(stdin, 'isatty', lambda: True)
+    assert cli.main(['--root', str(root), 'init']) == 0
+    output = capsys.readouterr().out
+    assert 'Found 3 saved members' in output
+    assert '2. bob (opencode)' in output and '3. cal (codex, ~/.codex-work)' in output
+    assert output.count('Which members?') == 3
+    assert home_config.read_text() == roster
+    project = projects.load(root)
+    assert list(project.members) == ['ada', 'cal']
+    ada, cal = project.members.values()
+    assert ada.name == 'Ada' and ada.args == ('--model', 'opus') and ada.env == {'example.key': 'two words'}
+    assert cal.codex_home == '~/.codex-work' and cal.workdir(project) == tmp_path / 'cal'
+    assert 'peer engineer' in cal.role_path(project).read_text()
+    assert ada.role_path(project).read_text() == scaffold._template('roles/lead.md').replace('{name}', 'ada')
+    assert not (project.nerv_dir / 'roles/bob.md').exists()
+
+
+def test_init_can_pick_all_then_cancel(tmp_path, home_config):
+    home_config.write_text('[members.ada]\nruntime = "claude"\n[members.bob]\nruntime = "codex"')
+    ask, _ = scripted(['', '', 'n'])
+    said = []
+    with pytest.raises(KeyboardInterrupt):
+        wizard.run(tmp_path, ask=ask, say=said.append)
+    assert any('ada' in line for line in said[said.index('\nSummary'):])
+    assert any('bob' in line for line in said[said.index('\nSummary'):])
+    assert not (tmp_path / '.nerv').exists()
+
+
+@pytest.mark.parametrize('contents', [
+    '[[unclosed', '[members.ada]\nruntime = "missing"', '[members.ada]\nruntime = "claude"\ntemplate = "missing"',
+])
+def test_invalid_home_config_fails_before_init(tmp_path, home_config, contents, monkeypatch, capsys):
+    home_config.write_text(contents)
+    monkeypatch.setattr('sys.stdin.isatty', lambda: True)
+    assert cli.main(['--root', str(tmp_path), 'init']) == 2
+    assert str(home_config) in capsys.readouterr().err
+    assert not (tmp_path / '.nerv').exists()
+
+
+def test_empty_home_config_offers_manual_setup(tmp_path, home_config, all_installed):
+    home_config.write_text('# Add members here\n')
+    ask, _ = scripted(['', 'ada', 'claude', '', '', 'n', ''])
+    said = []
+    _, team, _ = wizard.run(tmp_path, ask=ask, say=said.append)
+    assert any('Found 0 saved members' in line and str(home_config) in line for line in said)
+    assert [m['id'] for m in team] == ['ada']
 
 
 def test_wizard_asks_member_by_member_and_writes_a_valid_config(tmp_path, monkeypatch, all_installed):

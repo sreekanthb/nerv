@@ -32,6 +32,8 @@
      relay ◄──── board (SQLite: messages, receipts, tasks) ◄── nerv CLI / MCP
 ```
 
+- **Reusable team members.** Define members once in `~/.nerv/config.toml`, then
+  pick the ones you want each time you run `nerv init`. [Saved member setup](docs/saved-members.md)
 - **Live-session delivery.** No headless re-runs that lose context. nerv queues a
   short wake-up into the member's existing session: `codex queue` for Codex,
   the session inbox API for OpenCode, and the terminal plus hooks for Claude Code.
@@ -71,19 +73,13 @@ uv tool install git+https://github.com/sreekanthb/nerv
 
 ```sh
 cd my-project
-nerv init            # asks for the project and each member, one by one
+nerv init            # choose the members for this project
 nerv doctor          # checks CLIs, logins, tmux and the board
 nerv up              # logs in where needed, starts the team, relay and dashboard, then shows them
 ```
 
-`nerv init` asks for each member's id, runtime (it lists the agent CLIs it found),
-Codex account folder, working directory and role template:
-- `peer`: equal engineer
-- `lead`, `builder`, `reviewer`
-- `blank`
-
-After that it asks for optional groups, then shows a summary before writing
-anything. For scripts, pass members directly; this never prompts:
+In a terminal, `nerv init` lists your saved members or walks you through adding
+members individually. For scripts, pass members directly or use the default team.
 
 ```sh
 nerv init --member lead=claude --member builder=codex --member reviewer=codex

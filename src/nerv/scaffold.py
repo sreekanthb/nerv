@@ -53,7 +53,7 @@ def parse_members(values):
 
 
 def config_text(name, team, groups=None):
-    """``team``: [{'id', 'runtime', optional 'codex_home', 'cwd'}]; ``groups``: {name: [ids]}."""
+    """Render the chosen member settings and project groups as TOML."""
     lines = ['# nerv project configuration. Docs: https://github.com/sreekanthb/nerv', '',
              '[project]', f'name = {_q(name)}',
              '# steward = "lead"   # optional: the member allowed to archive tasks', '']
@@ -70,7 +70,13 @@ def config_text(name, team, groups=None):
             lines.append(f'cwd = {_q(spec["cwd"])}   # working directory')
         else:
             lines.append('# cwd = "../' + ident + '"   # working directory (a worktree, another repo); default: project root')
-        lines.append('# args = []   # extra CLI arguments, e.g. a model flag')
+        if spec.get('args'):
+            lines.append('args = [' + ', '.join(_q(arg) for arg in spec['args']) + ']')
+        else:
+            lines.append('# args = []   # extra CLI arguments, e.g. a model flag')
+        if spec.get('env'):
+            pairs = [f'{_q(key)} = {_q(value)}' for key, value in spec['env'].items()]
+            lines.append('env = { ' + ', '.join(pairs) + ' }')
         lines.append('')
     if groups:
         lines += ['# Groups work like `all` for a subset: `nerv send --to <group> ...`,',

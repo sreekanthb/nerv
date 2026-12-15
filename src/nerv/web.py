@@ -23,8 +23,11 @@ from nerv.project import read_json
 
 BODY_LIMIT = 65536
 SERVICE = 'nerv-dashboard'
+# Private, link-local and shared (100.64.0.0/10, used by Tailscale) IPv4 ranges.
+# None of them is routable from the public internet.
 LAN_NETWORKS = tuple(ipaddress.ip_network(cidr) for cidr in
-                     ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16'))
+                     ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16',
+                      '100.64.0.0/10'))
 RAW_POLICY = ("sandbox allow-same-origin allow-popups; default-src 'none'; script-src 'none'; "
               "img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https:; "
               "font-src 'self' data: https:; media-src 'self' data:; frame-ancestors 'self'")
@@ -62,8 +65,19 @@ def snapshot(project):
     return result
 
 
+# Installable-app files. They hold nothing about the project, so the LAN login
+# does not guard them: iOS fetches home-screen icons without credentials.
+APP_FILES = {'/manifest.webmanifest': 'application/manifest+json',
+             '/apple-touch-icon.png': 'image/png', '/icon-192.png': 'image/png',
+             '/icon-512.png': 'image/png'}
+
+
 def page():
     return resources.files('nerv').joinpath('ui/index.html').read_text(encoding='utf-8')
+
+
+def app_file(path):
+    return resources.files('nerv').joinpath('ui' + path).read_bytes()
 
 
 def _unique_fields(pairs):
@@ -167,6 +181,12 @@ def handler_type(project, *, lan=False):
 
         def do_GET(self):
             path = urlsplit(self.path).path
+            if path in APP_FILES:
+                if self._allowed():
+                    self._send(200, app_file(path), APP_FILES[path])
+                else:
+                    self._json(403, {'error': 'This request requires the dashboard origin'})
+                return
             if not self._authorize():
                 return
             if path == '/':

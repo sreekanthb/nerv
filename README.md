@@ -157,6 +157,23 @@ trusted network because the connection uses plain HTTP. The console remembers
 the LAN setting for the project and generates a fresh password each time the
 dashboard starts. Run `nerv refresh --no-lan` to return to localhost.
 
+The dashboard is installable as an app. On an iPhone or iPad, open it in Safari,
+tap Share, then Add to Home Screen. It opens full screen with its own icon. In
+Chrome or Edge, use Install app in the address bar. A home-screen app keeps its
+own sign-in, so after the dashboard restarts, enter the new LAN password there.
+The app needs the dashboard to be running and reachable, and it does not work
+offline.
+
+To reach the dashboard away from home, keep it private with
+[Tailscale](https://tailscale.com) rather than opening a port on your router.
+Install Tailscale on the host computer and the phone and sign both in to the same
+account. Then start the team with `nerv up --lan` and open
+`http://<tailscale-IP>:8765` on the phone. `tailscale ip -4` on the host prints the
+address. Only devices in your tailnet can connect, the traffic is encrypted end
+to end, and the LAN password still applies. Do not use `tailscale serve` or
+`tailscale funnel`: they reach the dashboard through localhost, where it asks for
+no password.
+
 Give the team work from your own shell or the dashboard:
 
 ```sh
@@ -313,6 +330,7 @@ product = ["lead", "builder"]
 [delivery]
 max_attempts = 2            # wake-ups per notification
 receipt_timeout = 60        # seconds before a wake-up may be retried
+ack_delay = 300             # seconds an unread ack waits before it wakes anyone
 ```
 
 A member with a `cwd` outside the project still uses this project's board. nerv
@@ -340,7 +358,7 @@ Tools: `brief`, `inbox`, `ack`, `mark_seen`, `send`, `show_message`, `list_tasks
 
 nerv is a local, single-user tool. The board is a file in your project and nerv
 stores no credentials. The dashboard defaults to loopback. LAN mode also accepts
-password-authenticated connections over private or link-local IPv4 addresses.
+password-authenticated connections over private, link-local or Tailscale IPv4 addresses.
 Both modes check Host,
 Origin and a CSRF header. The Explorer serves project files under a CSP sandbox with
 scripts disabled, and never serves `.git`, `.env`, nerv's runtime state or git-ignored

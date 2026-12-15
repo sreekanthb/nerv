@@ -76,6 +76,8 @@ def test_wrong_host_is_refused(project, server):
     ('8.8.8.8', '192.168.4.2', True, ()),
     ('192.168.4.3', '8.8.8.8', True, ()),
     ('192.168.4.3', '127.0.0.1', True, ()),
+    ('100.101.102.103', '100.64.0.7', True, ('100.64.0.7',)),
+    ('100.101.102.103', '100.64.0.7', False, ()),
 ])
 def test_lan_host_matches_the_receiving_interface(peer, local, lan, expected):
     assert web._allowed_hosts(peer, local, lan) == expected
@@ -211,3 +213,16 @@ def test_demo_project_seeds(tmp_path):
     statuses = {t['status'] for t in tasks.list_tasks(project)}
     assert {'done', 'in_progress', 'review', 'ready', 'proposed'} <= statuses
     assert tasks.detail(project, 'T-5')['messages']
+
+
+@pytest.mark.parametrize('server', [True], indirect=True)
+def test_app_manifest_and_icons_install_without_the_lan_login(server, monkeypatch):
+    monkeypatch.setattr(server.RequestHandlerClass, '_via_loopback', lambda self: False)
+    status, data = request(server, 'GET', '/manifest.webmanifest')
+    manifest = json.loads(data)
+    assert status == 200 and manifest['display'] == 'standalone'
+    for icon in manifest['icons'] + [{'src': '/apple-touch-icon.png'}]:
+        status, data = request(server, 'GET', icon['src'])
+        assert status == 200 and data.startswith(b'\x89PNG')
+    assert request(server, 'GET', '/')[0] == 401
+    assert request(server, 'GET', '/manifest.webmanifest', headers={'Host': 'evil.example'})[0] == 403

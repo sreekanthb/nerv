@@ -109,3 +109,20 @@ def test_archive_respects_steward(project, monkeypatch):
         tasks.set_task(project, 'lead', task['id'], status_value='done')
     tasks.archive(project, 'user', [task['id']], restore=True)
     assert len(tasks.list_tasks(project)) == 1
+
+
+def test_two_racing_claims_cannot_both_win(project, monkeypatch):
+    """The claim check runs in the same transaction as the write."""
+    task = tasks.set_task(project, 'lead', title='Open to anyone', assignee='any')
+    real = tasks.set_task
+    raced = []
+
+    def rival_claims_first(*args, **options):
+        if not raced:  # the reviewer's claim lands between the builder's check and write
+            raced.append(real(project, 'reviewer', task['id'], assignee='reviewer',
+                              status_value='in_progress'))
+        return real(*args, **options)
+    monkeypatch.setattr(tasks, 'set_task', rival_claims_first)
+    with pytest.raises(ValueError, match='only ready tasks can be claimed'):
+        tasks.claim(project, 'builder', task['id'])
+    assert tasks.get(project, task['id'])['assignee'] == 'reviewer'

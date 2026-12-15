@@ -28,6 +28,8 @@ SERVICE = 'nerv-dashboard'
 LAN_NETWORKS = tuple(ipaddress.ip_network(cidr) for cidr in
                      ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16',
                       '100.64.0.0/10'))
+FORWARDED_HEADERS = ('Forwarded', 'X-Forwarded-For', 'X-Forwarded-Host', 'X-Forwarded-Proto',
+                     'X-Real-IP', 'Via', 'CF-Connecting-IP', 'Tailscale-User-Login')
 RAW_POLICY = ("sandbox allow-same-origin allow-popups; default-src 'none'; script-src 'none'; "
               "img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https:; "
               "font-src 'self' data: https:; media-src 'self' data:; frame-ancestors 'self'")
@@ -152,6 +154,10 @@ def handler_type(project, *, lan=False):
                 hosts = {f'{name}:{port}' for name in names}
                 if port == 80:
                     hosts.update(names)
+                # A tunnel or reverse proxy on this machine would make remote visitors
+                # look like localhost, which needs no login. Proxies mark what they forward.
+                if any(self.headers.get(name) is not None for name in FORWARDED_HEADERS):
+                    return False
                 host = self.headers.get('Host', '').lower()
                 if len(self.headers.get_all('Host', [])) != 1 or host not in hosts:
                     return False

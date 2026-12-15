@@ -360,7 +360,8 @@ nerv is a local, single-user tool. The board is a file in your project and nerv
 stores no credentials. The dashboard defaults to loopback. LAN mode also accepts
 password-authenticated connections over private, link-local or Tailscale IPv4 addresses.
 Both modes check Host,
-Origin and a CSRF header. The Explorer serves project files under a CSP sandbox with
+Origin and a CSRF header, and refuse requests forwarded by a proxy or tunnel
+(they would otherwise count as localhost and skip the login). The Explorer serves project files under a CSP sandbox with
 scripts disabled, and never serves `.git`, `.env`, nerv's runtime state or git-ignored
 files. **Member identity is a cooperative convention, not an
 authentication boundary.** Any process running as your user can act as any member.

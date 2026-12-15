@@ -147,7 +147,9 @@ def test_explorer_serves_files_in_a_script_free_sandbox(project, server):
 
 @pytest.mark.parametrize('path', ['/raw/.env', '/raw/.git/config', '/raw/../app/site.html',
                                   '/raw/%2e%2e/app/site.html', '/raw/outside/secret.txt',
-                                  '/raw/.nerv/state/sessions.json', '/raw/docs', '/raw/missing.md'])
+                                  '/raw/.nerv/state/sessions.json', '/raw/docs', '/raw/missing.md',
+                                  # Case-insensitive filesystems open these as .env and .git.
+                                  '/raw/.ENV', '/raw/.GIT/config', '/raw/.Nerv/State/sessions.json'])
 def test_explorer_refuses_private_and_outside_paths(project, server, path):
     explorer_files(project)
     assert request(server, 'GET', path)[0] in (400, 404)
@@ -164,6 +166,16 @@ def test_explorer_hides_git_ignored_files(project, server):
     names = [e['name'] for e in json.loads(request(server, 'GET', '/api/files')[1])['entries']]
     assert 'build' not in names and 'debug.log' not in names
     assert request(server, 'GET', '/raw/build/out.html')[0] == 404
+    # A link that is not ignored itself must not expose an ignored file.
+    (root / 'shortcut.html').symlink_to(root / 'build' / 'out.html')
+    assert request(server, 'GET', '/raw/shortcut.html')[0] == 404
+
+
+def test_proxied_requests_are_refused(server):
+    """A tunnel on this machine must not turn remote visitors into trusted localhost."""
+    for header in ('X-Forwarded-For', 'Forwarded', 'X-Real-IP'):
+        assert request(server, 'GET', '/status.json', headers={header: '203.0.113.9'})[0] == 403
+    assert request(server, 'GET', '/status.json')[0] == 200
 
 
 def test_task_page_has_history_links_and_messages(project, server):

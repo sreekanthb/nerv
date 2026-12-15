@@ -10,6 +10,7 @@ import subprocess
 
 HIDDEN = {'.git', '.hg', '.svn', 'node_modules', '__pycache__', '.venv', '.pytest_cache',
           '.mypy_cache', '.ruff_cache', '.DS_Store'}
+HIDDEN_FOLDED = {name.casefold() for name in HIDDEN}
 LIST_LIMIT = 2000
 FILE_LIMIT = 25 * 1024 * 1024
 TYPES = {'.md': 'text/markdown', '.markdown': 'text/markdown', '.mdx': 'text/markdown',
@@ -28,7 +29,9 @@ class TooLarge(ValueError):
 
 
 def _private(parts):
-    return (any(p in HIDDEN or p == '.env' or p.startswith('.env.') for p in parts)
+    # Compare case-insensitively: macOS and Windows filesystems open `.GIT` as `.git`.
+    parts = [p.casefold() for p in parts]
+    return (any(p in HIDDEN_FOLDED or p == '.env' or p.startswith('.env.') for p in parts)
             or tuple(parts[:2]) == ('.nerv', 'state'))
 
 
@@ -54,10 +57,13 @@ def _ignored(project, paths):
     try:
         result = subprocess.run(['git', '-C', str(project.root), 'check-ignore', '-z', '--stdin'],
                                 input='\0'.join(paths).encode(), capture_output=True, timeout=5)
+    except subprocess.TimeoutExpired:
+        # Unknown is not "not ignored": refuse rather than show a possibly private file.
+        raise OSError('git check-ignore timed out') from None
     except (OSError, subprocess.SubprocessError):
-        return set()
+        return set()  # git is not installed
     if result.returncode not in (0, 1):
-        return set()
+        return set()  # not a git repository
     return {p.rstrip('/') for p in result.stdout.decode('utf-8', 'replace').split('\0') if p}
 
 
@@ -96,7 +102,9 @@ def content_type(path):
 
 def read_file(project, rel):
     path, rel = resolve(project, rel)
-    if not path.is_file() or _ignored(project, [rel]):
+    # Check the symlink target too: a tracked link must not expose an ignored file.
+    target = path.relative_to(project.root.resolve()).as_posix()
+    if not path.is_file() or _ignored(project, sorted({rel, target})):
         raise FileNotFoundError(rel)
     if path.stat().st_size > FILE_LIMIT:
         raise TooLarge(rel)

@@ -6,6 +6,7 @@ launch. They only act inside sessions nerv launched (NERV_MEMBER is set).
 import json
 import os
 import sys
+import time
 
 from nerv import board, delivery, prompts, shutdown
 from nerv.project import lock
@@ -39,7 +40,8 @@ def handle(project, payload, member_id=None):
                 claude.record_state(project, member, 'idle', session)
                 return None
             reasons = claude.take_pending(project, member)
-            if notes and not payload.get('stop_hook_active'):
+            quiet = delivery.quiet(notes, time.time(), project.delivery['ack_delay'])
+            if any(n['id'] not in quiet for n in notes) and not payload.get('stop_hook_active'):
                 reasons.append(prompts.wake(project, member, notes))
             if reasons:
                 claude.record_state(project, member, 'busy', session)

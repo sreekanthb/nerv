@@ -90,8 +90,11 @@ def _offer(db, actor, task, event_seq):
 
 
 def set_task(project, actor, task_id=None, *, title=None, assignee=None, status_value=None,
-             priority=None, parent=UNSET, next_action=None, depends_on=None):
-    """Create or update one task. Returns the task row after the change."""
+             priority=None, parent=UNSET, next_action=None, depends_on=None, _require=None):
+    """Create or update one task. Returns the task row after the change.
+
+    ``_require(db, existing_row)`` runs inside the write transaction and may raise
+    to refuse the change (used by ``claim`` so two claims cannot both succeed)."""
     actor = 'user' if (actor or '').strip().lower() == 'user' else project.identity(actor)
     if task_id is not None and not TASK_ID.fullmatch(task_id):
         raise ValueError('Task IDs use letters, digits, dot, dash or underscore and start with a letter')
@@ -103,6 +106,8 @@ def set_task(project, actor, task_id=None, *, title=None, assignee=None, status_
     stamp = store.now()
     with store.connection(project, write=True) as db:
         existing = db.execute('SELECT * FROM tasks WHERE id=?', (task_id,)).fetchone() if task_id else None
+        if _require is not None:
+            _require(db, existing)
         if existing is None:
             if not title or not title.strip():
                 raise ValueError('A new task needs a title')
@@ -172,8 +177,8 @@ def set_task(project, actor, task_id=None, *, title=None, assignee=None, status_
 def claim(project, actor, task_id):
     """Take a ready task: it must be yours or 'any', with every dependency done."""
     actor = project.identity(actor)
-    with store.connection(project) as db:
-        task = db.execute('SELECT * FROM tasks WHERE id=?', (task_id,)).fetchone()
+
+    def claimable(db, task):
         if task is None or task['archived_at']:
             raise ValueError('Unknown task: ' + task_id)
         if task['status'] != 'ready':
@@ -184,7 +189,9 @@ def claim(project, actor, task_id):
         blocked = _open_deps(db, task_id)
         if blocked:
             raise ValueError(f'Task {task_id} still depends on: ' + ', '.join(blocked))
-    return set_task(project, actor, task_id, assignee=actor, status_value='in_progress')
+    # Checked inside the write transaction, so of two racing claims only one wins.
+    return set_task(project, actor, task_id, assignee=actor, status_value='in_progress',
+                    _require=claimable)
 
 
 def _row(db, row):

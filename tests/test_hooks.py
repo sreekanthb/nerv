@@ -114,3 +114,13 @@ def test_stop_hook_does_not_restart_work_while_console_closes(project, phase):
 
     assert hooks.handle(project, {'hook_event_name': 'Stop'}, member.id) is None
     assert claude.pending(project, member) == ['held request']
+
+
+def test_stop_does_not_continue_the_turn_for_a_fresh_ack(project):
+    request_id = board.send(project, 'lead', 'builder', 'Please build it')
+    board.ack(project, 'builder', request_id)
+    assert hooks.handle(project, {'hook_event_name': 'Stop'}, 'lead') is None
+    # Real work still blocks the stop, and that wake counts the ack too.
+    board.send(project, 'builder', 'lead', 'Need a decision')
+    output = hooks.handle(project, {'hook_event_name': 'Stop'}, 'lead')
+    assert output['decision'] == 'block' and '1 unread event(s)' in output['reason']

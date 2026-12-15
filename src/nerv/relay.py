@@ -40,13 +40,6 @@ def _busy(adapter, project, member, binding):
         return False  # Unknown: let the ordinary send (and its error handling) decide.
 
 
-def _age(note, now):
-    try:
-        return now - datetime.fromisoformat(note['created_at']).timestamp()
-    except (KeyError, TypeError, ValueError):
-        return float('inf')
-
-
 def reconcile(project, member, binding, now, *, send=None):
     """Decide and perform at most one wake-up for one member. Returns a status dict."""
     adapter = runtimes.get(binding.get('runtime') or project.members[member].runtime)
@@ -80,10 +73,8 @@ def reconcile(project, member, binding, now, *, send=None):
                 attempts.pop(mid, None)
                 return delivery.decide(None, now)
 
-        # An ack only reports that a request was read. It waits for the member's
-        # next inbox read (or any other wake) instead of costing a turn of its own,
-        # unless it is still unread after ack_delay.
-        quiet = {n['id'] for n in notes if n.get('kind') == 'ack' and _age(n, now) < config['ack_delay']}
+        # Fresh acks wait for the next wake or inbox read (see delivery.quiet).
+        quiet = delivery.quiet(notes, now, config['ack_delay'])
 
         def plan():
             return {mid: {'due': False, 'status': 'quiet'} if mid in quiet and mid not in attempts

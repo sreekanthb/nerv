@@ -56,6 +56,24 @@ def decide(attempt, now, *, max_attempts=2, receipt_timeout=60.0, base_backoff=5
     return {'due': True, 'status': 'ready', 'next_attempt_at': deadline}
 
 
+def quiet(notes, now, ack_delay):
+    """IDs of unread acks young enough to wait for the member's next inbox read.
+
+    An ack only reports that a request was read, so it does not cost a wake-up of
+    its own unless it is still unread after ``ack_delay`` seconds."""
+    found = set()
+    for note in notes:
+        if note.get('kind') != 'ack':
+            continue
+        try:
+            age = now - datetime.fromisoformat(note['created_at']).timestamp()
+        except (KeyError, TypeError, ValueError):
+            continue
+        if age < ack_delay:
+            found.add(note['id'])
+    return found
+
+
 def classify(error):
     """Map a transport error to an outcome without storing its text."""
     if isinstance(error, DeliveryStopped):

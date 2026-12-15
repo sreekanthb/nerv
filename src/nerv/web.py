@@ -9,6 +9,8 @@ HTML and SVG files render as static pages.
 import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
+import os
+from pathlib import Path
 import ipaddress
 import json
 import re
@@ -19,7 +21,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import uuid
 
 from nerv import board, chat, explorer, relay, shutdown, store, tasks
-from nerv.project import read_json
+from nerv.project import NERV_DIR, read_json
 
 BODY_LIMIT = 65536
 SERVICE = 'nerv-dashboard'
@@ -117,11 +119,40 @@ def dashboard_urls(port, lan):
     return ', '.join(urls)
 
 
+def lan_password_path():
+    return Path.home() / NERV_DIR / 'lan-password'
+
+
+def lan_password(*, new=False):
+    """The LAN login password: one per user, shared by every project's dashboard.
+
+    It is created on first use and kept in a file only this user can read, so a
+    device that saved it keeps working across restarts. ``new`` replaces it."""
+    path = lan_password_path()
+    if not new:
+        try:
+            saved = path.read_text(encoding='ascii').strip()
+            if re.fullmatch(r'[A-Za-z0-9_-]{16,128}', saved):
+                return saved
+        except (OSError, UnicodeError):
+            pass
+    password = secrets.token_urlsafe(12)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temporary = path.with_name(f'.{path.name}.{os.getpid()}.{secrets.token_hex(4)}')
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, 'w', encoding='ascii') as handle:
+            handle.write(password + '\n')
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return password
+
+
 def handler_type(project, *, lan=False):
     members = set(project.members)
     if lan:
-        password = secrets.token_urlsafe(12)
-        lan_auth = b'Basic ' + base64.b64encode(f'nerv:{password}'.encode('ascii'))
+        lan_password()  # create it before the first device connects
 
     class Handler(BaseHTTPRequestHandler):
         server_version = 'nerv'
@@ -179,8 +210,10 @@ def handler_type(project, *, lan=False):
                 self._json(403, {'error': 'This request requires the dashboard origin'})
                 return False
             if lan and not self._via_loopback():
+                # Read per request, so a changed password applies without a restart.
+                expected = b'Basic ' + base64.b64encode(f'nerv:{lan_password()}'.encode('ascii'))
                 auth = self.headers.get('Authorization', '').encode('latin-1')
-                if not secrets.compare_digest(auth, lan_auth):
+                if not secrets.compare_digest(auth, expected):
                     self._json(401, {'error': 'Get the LAN login from /lan on the host computer via localhost'})
                     return False
             return True
@@ -199,7 +232,9 @@ def handler_type(project, *, lan=False):
                 self._send(200, page().encode('utf-8'), 'text/html; charset=utf-8')
             elif path == '/lan' and lan and self._via_loopback():
                 info = (f'Open the LAN address on your other device.\n{dashboard_urls(self.server.server_port, True)}\n\n'
-                        f'Username: nerv\nPassword: {password}\n\nThis password changes when the dashboard restarts.\n')
+                        f'Username: nerv\nPassword: {lan_password()}\n\n'
+                        'The same login works for every nerv project on this computer; only the port '
+                        'differs.\nChange it with `nerv refresh --new-password`.\n')
                 self._send(200, info.encode(), 'text/plain; charset=utf-8')
             elif path == '/status.json':
                 self._json(200, snapshot(project))
@@ -216,14 +251,18 @@ def handler_type(project, *, lan=False):
 
         def _chat_history(self):
             try:
-                query = parse_qs(urlsplit(self.path).query, keep_blank_values=True, max_num_fields=2)
-                if set(query) - {'after', 'limit'} or any(len(v) != 1 for v in query.values()):
+                query = parse_qs(urlsplit(self.path).query, keep_blank_values=True, max_num_fields=4)
+                if set(query) - {'after', 'limit', 'since', 'until'} or any(len(v) != 1 for v in query.values()):
+                    raise ValueError()
+                period = {key: query[key][0] for key in ('since', 'until') if key in query}
+                if any(not re.fullmatch(r'[0-9TZ:.+-]{10,40}', value) for value in period.values()):
                     raise ValueError()
                 after, limit = query.get('after', [None])[0], query.get('limit', ['100'])[0]
                 if (after is not None and not re.fullmatch(r'[0-9]{1,18}', after)) or \
                         not re.fullmatch(r'[0-9]{1,3}', limit):
                     raise ValueError()
-                result = chat.history(project, after=None if after is None else int(after), limit=int(limit))
+                result = chat.history(project, after=None if after is None else int(after),
+                                      limit=int(limit), **period)
             except ValueError:
                 self._json(400, {'error': 'Invalid chat query'})
                 return

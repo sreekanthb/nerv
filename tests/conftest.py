@@ -25,3 +25,12 @@ def no_real_logins(monkeypatch):
         real[adapter.NAME] = adapter.logged_in
         monkeypatch.setattr(adapter, 'logged_in', lambda member: None)
     return real
+
+
+@pytest.fixture(autouse=True)
+def private_lan_password(tmp_path, monkeypatch):
+    """Keep the LAN password out of the real ~/.nerv during tests."""
+    from nerv import web
+    path = tmp_path / 'home-nerv' / 'lan-password'
+    monkeypatch.setattr(web, 'lan_password_path', lambda: path)
+    return path

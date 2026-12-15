@@ -327,6 +327,9 @@ def cmd_status(ctx):
 
 def cmd_refresh(ctx):
     from nerv import console, web
+    if ctx.args.new_password and not ctx.args.check:
+        web.lan_password(new=True)
+        print('New LAN password set for every nerv project; read it at /lan on localhost.', file=sys.stderr)
     result = console.refresh(ctx.project, port=ctx.args.port, lan=ctx.args.lan, check_only=ctx.args.check)
     ctx.output(result, lambda r: print(
         ('Would ' if ctx.args.check else 'Refreshed: ') + ', '.join(f'{v} {k}' for k, v in r['windows'].items()) +
@@ -652,6 +655,8 @@ def build_parser():
     p = add('refresh', cmd_refresh, 'Restart only the relay and dashboard (agents, sessions and '
                                     'delivery stops are untouched)')
     p.add_argument('--check', action='store_true', help='Show what would be restarted')
+    p.add_argument('--new-password', action='store_true',
+                   help='Replace the LAN login password (shared by all your nerv projects)')
     p.add_argument('--lan', action=argparse.BooleanOptionalAction, help=lan_help)
     p.add_argument('--port', type=int)
     p = add('delivery', cmd_delivery, "Show, stop or resume a member's automatic wake-ups")

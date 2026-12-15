@@ -154,13 +154,17 @@ address and your dashboard port. Get the browser login from
 <http://127.0.0.1:8765/lan> on the host computer. Signed-in devices can read
 the board, chats and visible project files, and send chat as the user. Use a
 trusted network because the connection uses plain HTTP. The console remembers
-the LAN setting for the project and generates a fresh password each time the
-dashboard starts. Run `nerv refresh --no-lan` to return to localhost.
+the LAN setting for the project. One login works for every nerv project on the
+computer, and only the port differs between projects. The password is created on
+first use, kept in `~/.nerv/lan-password` (readable only by you) and stays the same
+across restarts. Run `nerv refresh --new-password` to replace it, which takes
+effect in every running dashboard at once. Run `nerv refresh --no-lan` to return
+to localhost.
 
 The dashboard is installable as an app. On an iPhone or iPad, open it in Safari,
 tap Share, then Add to Home Screen. It opens full screen with its own icon. In
 Chrome or Edge, use Install app in the address bar. A home-screen app keeps its
-own sign-in, so after the dashboard restarts, enter the new LAN password there.
+own sign-in, so enter the LAN password there once.
 The app needs the dashboard to be running and reachable, and it does not work
 offline.
 

@@ -238,3 +238,39 @@ def test_app_manifest_and_icons_install_without_the_lan_login(server, monkeypatc
         assert status == 200 and data.startswith(b'\x89PNG')
     assert request(server, 'GET', '/')[0] == 401
     assert request(server, 'GET', '/manifest.webmanifest', headers={'Host': 'evil.example'})[0] == 403
+
+
+def test_lan_password_is_shared_kept_and_replaceable(project, private_lan_password):
+    first = web.lan_password()
+    assert web.lan_password() == first and len(first) >= 16
+    assert private_lan_password.stat().st_mode & 0o777 == 0o600
+    web.handler_type(project, lan=True)  # another project's dashboard reuses it
+    assert web.lan_password() == first
+    assert web.lan_password(new=True) != first
+    private_lan_password.write_text('short')
+    assert len(web.lan_password()) >= 16  # an unusable file is replaced
+
+
+@pytest.mark.parametrize('server', [True], indirect=True)
+def test_a_new_lan_password_applies_without_a_restart(server, monkeypatch):
+    monkeypatch.setattr(server.RequestHandlerClass, '_via_loopback', lambda self: False)
+    login = lambda: {'Authorization': 'Basic ' + base64.b64encode(
+        f'nerv:{web.lan_password()}'.encode()).decode()}
+    old = login()
+    assert request(server, 'GET', '/status.json', headers=old)[0] == 200
+    web.lan_password(new=True)
+    assert request(server, 'GET', '/status.json', headers=old)[0] == 401
+    assert request(server, 'GET', '/status.json', headers=login())[0] == 200
+
+
+def test_chat_api_serves_one_day(project, server):
+    from nerv import chat
+    chat.send(project, 'user', ['lead'], 'Hello today')
+    query = '/api/chat?since=2000-01-01T00:00:00.000Z&until=2999-01-01T00:00:00.000Z&after=0&limit=100'
+    status, data = request(server, 'GET', query)
+    result = json.loads(data)
+    assert status == 200 and [m['body'] for m in result['messages']] == ['Hello today']
+    assert result['latest'] == result['cursor'] and result['earlier'] is None
+    assert json.loads(request(server, 'GET', '/api/chat?since=2999-01-01T00:00:00Z')[1])['messages'] == []
+    for bad in ('since=yesterday', 'since=2026-01-01T00:00:00', 'until=2026-13-01T00:00:00Z'):
+        assert request(server, 'GET', '/api/chat?' + bad)[0] == 400

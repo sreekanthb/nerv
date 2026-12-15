@@ -3,6 +3,7 @@
 A reply consumes the chat it answers in the same transaction, so the reader's
 receipt and its reply can never disagree.
 """
+from datetime import datetime, timezone
 import uuid
 
 from nerv import board, store
@@ -87,17 +88,59 @@ def read(project, member, *, limit=MAX_PAGE):
         return [store.message_dict(db, row) for row in rows]
 
 
-def history(project, *, after=None, limit=MAX_PAGE):
-    """Chat timeline with an incremental cursor (the last returned ``seq``)."""
+def _stamp(value, name):
+    """Normalize an ISO timestamp with a zone to the board's UTC text form."""
+    try:
+        moment = datetime.fromisoformat(value)
+        if moment.tzinfo is None:
+            raise ValueError()
+        return moment.astimezone(timezone.utc).isoformat(timespec='seconds')
+    except (TypeError, ValueError):
+        raise ValueError(f'{name} must be an ISO timestamp with a time zone') from None
+
+
+def history(project, *, after=None, limit=MAX_PAGE, since=None, until=None):
+    """Chat timeline with an incremental cursor (the last returned ``seq``).
+
+    ``since``/``until`` (ISO timestamps, until exclusive) select one period, such as
+    a day in the viewer's time zone; page through it with ``after``. The result then
+    also carries ``latest`` (the newest chat's seq, a cursor for live updates) and
+    ``earlier``/``later`` (when the nearest chat outside the period was sent)."""
     limit = _limit(limit)
     if after is not None and (isinstance(after, bool) or not isinstance(after, int) or after < 0):
         raise ValueError('Cursor must be a non-negative integer')
+    ranged = since is not None or until is not None
+    since = _stamp(since, 'since') if since is not None else None
+    until = _stamp(until, 'until') if until is not None else None
     with store.connection(project) as db:
-        if after is None:
+        extra = {}
+        if ranged:
+            # Read `latest` before the page: a chat committed in between is then
+            # either in the page or after the cursor, never skipped.
+            extra['latest'] = db.execute("SELECT coalesce(max(seq), 0) FROM messages WHERE kind='chat'"
+                                         ).fetchone()[0]
+            extra['earlier'] = extra['later'] = None
+            if since is not None:
+                row = db.execute("SELECT max(created_at) FROM messages WHERE kind='chat' AND created_at < ?",
+                                 (since,)).fetchone()
+                extra['earlier'] = row[0]
+            if until is not None:
+                row = db.execute("SELECT min(created_at) FROM messages WHERE kind='chat' AND created_at >= ?",
+                                 (until,)).fetchone()
+                extra['later'] = row[0]
+            sql, params = "SELECT * FROM messages WHERE kind='chat' AND seq > ?", [after or 0]
+            if since is not None:
+                sql += ' AND created_at >= ?'
+                params.append(since)
+            if until is not None:
+                sql += ' AND created_at < ?'
+                params.append(until)
+            rows = db.execute(sql + ' ORDER BY seq LIMIT ?', (*params, limit)).fetchall()
+        elif after is None:
             rows = list(reversed(db.execute(
                 "SELECT * FROM messages WHERE kind='chat' ORDER BY seq DESC LIMIT ?", (limit,)).fetchall()))
         else:
             rows = db.execute("SELECT * FROM messages WHERE kind='chat' AND seq > ? ORDER BY seq LIMIT ?",
                               (after, limit)).fetchall()
         messages = [store.message_dict(db, row) for row in rows]
-    return {'messages': messages, 'cursor': messages[-1]['seq'] if messages else (after or 0)}
+    return {'messages': messages, 'cursor': messages[-1]['seq'] if messages else (after or 0), **extra}

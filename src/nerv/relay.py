@@ -26,6 +26,27 @@ def _cache_path(project, member):
     return project.runtime_dir / (member + '.relay.json')
 
 
+def _busy(adapter, project, member, binding):
+    """True when the session is mid-turn or already has input waiting.
+
+    A wake sent then would sit in the runtime's queue and run later as a stale
+    turn, after the member has usually read its inbox on its own."""
+    if not hasattr(adapter, 'inspect'):
+        return False
+    try:
+        state = adapter.inspect(project, member, binding)
+        return state.get('state') in ('active', 'queued') or bool(state.get('queued_ids'))
+    except (OSError, ValueError, AttributeError):
+        return False  # Unknown: let the ordinary send (and its error handling) decide.
+
+
+def _age(note, now):
+    try:
+        return now - datetime.fromisoformat(note['created_at']).timestamp()
+    except (KeyError, TypeError, ValueError):
+        return float('inf')
+
+
 def reconcile(project, member, binding, now, *, send=None):
     """Decide and perform at most one wake-up for one member. Returns a status dict."""
     adapter = runtimes.get(binding.get('runtime') or project.members[member].runtime)
@@ -59,7 +80,16 @@ def reconcile(project, member, binding, now, *, send=None):
                 attempts.pop(mid, None)
                 return delivery.decide(None, now)
 
-        decisions = {mid: decide(mid) for mid in pending}
+        # An ack only reports that a request was read. It waits for the member's
+        # next inbox read (or any other wake) instead of costing a turn of its own,
+        # unless it is still unread after ack_delay.
+        quiet = {n['id'] for n in notes if n.get('kind') == 'ack' and _age(n, now) < config['ack_delay']}
+
+        def plan():
+            return {mid: {'due': False, 'status': 'quiet'} if mid in quiet and mid not in attempts
+                    else decide(mid) for mid in pending}
+
+        decisions = plan()
         transport = cache.get('transport')
         stop = delivery.read(project, member).get('blocked')
         if stop:
@@ -72,6 +102,11 @@ def reconcile(project, member, binding, now, *, send=None):
             for mid in due:
                 decisions[mid] = {'due': False, 'status': 'coalesced'}
             due = []
+        if due and send is None and _busy(adapter, project, project.members[member], binding):
+            # Wake only an idle session; the wake then lists what is unread right now.
+            for mid in due:
+                decisions[mid] = {'due': False, 'status': 'busy'}
+            transport, due = 'busy', []
         if due:
             prompt = prompts.wake(project, project.members[member], notes)
             operation = send or (lambda: adapter.deliver(project, project.members[member], binding, prompt))
@@ -86,7 +121,7 @@ def reconcile(project, member, binding, now, *, send=None):
             for mid in due:
                 attempts[mid] = {'count': attempts.get(mid, {}).get('count', 0) + 1,
                                  'last_attempt_at': now, 'outcome': outcome}
-            decisions = {mid: decide(mid) for mid in pending}
+            decisions = plan()
         cache.update(attempts=attempts, transport=transport, pending=len(pending),
                      states={mid: d['status'] for mid, d in decisions.items()},
                      checked_at=datetime.fromtimestamp(now, timezone.utc).isoformat())

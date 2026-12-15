@@ -25,7 +25,7 @@ RUNTIMES = ('codex', 'claude', 'opencode')
 RESERVED = frozenset({'user', 'all', 'team', 'any', 'nerv', 'none', 'everyone'})
 MEMBER_ID = re.compile(r'[a-z][a-z0-9-]{0,31}\Z')
 DELIVERY_DEFAULTS = {'max_attempts': 2, 'receipt_timeout': 60.0, 'base_backoff': 5.0,
-                     'poll_interval': 1.0}
+                     'poll_interval': 1.0, 'ack_delay': 300.0}
 
 
 class ConfigError(ValueError):

@@ -1,3 +1,5 @@
+import time
+
 import pytest
 
 from nerv import board, delivery, relay, shutdown
@@ -158,3 +160,59 @@ def test_draining_console_can_deliver_held_shutdown_prompt(project, monkeypatch)
 
     relay.reconcile(project, member.id, binding, 1000)
     assert sent == ['shutdown request'] and claude.pending(project, member) == []
+
+
+
+@pytest.fixture
+def codex_session(bound, monkeypatch):
+    """A fake Codex session: `state` is what inspect reports; `sent` collects wakes."""
+    from nerv.runtimes import codex
+    session = {'state': 'idle', 'sent': []}
+    monkeypatch.setattr(codex, 'inspect', lambda p, m, b: {'state': session['state'], 'queued_ids': []})
+    monkeypatch.setattr(codex, 'limited', lambda p, m, b: None)
+    monkeypatch.setattr(codex, 'deliver', lambda p, m, b, prompt: session['sent'].append(prompt))
+    return session
+
+
+def test_busy_member_is_not_sent_a_wake_per_message(bound, codex_session):
+    """A member in one long turn must not collect a queued wake per message."""
+    binding = bound.bindings()['builder']
+    codex_session['state'] = 'active'
+    for i, now in enumerate((1000, 1010, 1100, 1200)):
+        board.send(bound, 'reviewer', 'builder', f'Update {i}')
+        result = relay.reconcile(bound, 'builder', binding, now)
+        assert codex_session['sent'] == [] and result['transport'] == 'busy'
+    # The member reads some of it mid-turn; the wake after the turn lists only the rest.
+    for note in board.notifications(bound, 'builder')[:3]:
+        board.ack(bound, 'builder', note['id'])
+    codex_session['state'] = 'idle'
+    relay.reconcile(bound, 'builder', binding, 1300)
+    assert len(codex_session['sent']) == 1 and '1 request(s)' in codex_session['sent'][0]
+    # Retries also wait while the member works on that wake.
+    codex_session['state'] = 'active'
+    relay.reconcile(bound, 'builder', binding, 1400)
+    assert len(codex_session['sent']) == 1
+
+
+def test_acks_wait_for_the_next_wake(bound, codex_session):
+    binding = bound.bindings()['builder']
+    request = board.send(bound, 'builder', 'lead', 'Please review')
+    board.ack(bound, 'lead', request, 'Agreed.')
+    now = time.time()
+    result = relay.reconcile(bound, 'builder', binding, now)
+    assert codex_session['sent'] == [] and list(result['states'].values()) == ['quiet']
+    # Real work wakes the member, and that one wake covers the ack too.
+    board.send(bound, 'lead', 'builder', 'Next task')
+    relay.reconcile(bound, 'builder', binding, now + 1)
+    assert len(codex_session['sent']) == 1
+    assert '1 request(s) to acknowledge and 1 unread event(s)' in codex_session['sent'][0]
+
+
+def test_an_ack_left_unread_wakes_after_the_delay(bound, codex_session):
+    binding = bound.bindings()['builder']
+    board.ack(bound, 'lead', board.send(bound, 'builder', 'lead', 'Please review'))
+    now = time.time()
+    relay.reconcile(bound, 'builder', binding, now + bound.delivery['ack_delay'] - 5)
+    assert codex_session['sent'] == []
+    relay.reconcile(bound, 'builder', binding, now + bound.delivery['ack_delay'] + 5)
+    assert len(codex_session['sent']) == 1

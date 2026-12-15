@@ -1,3 +1,4 @@
+import base64
 import http.client
 import json
 import threading
@@ -10,8 +11,9 @@ from nerv import tasks, web
 
 
 @pytest.fixture
-def server(project):
-    httpd = ThreadingHTTPServer(('127.0.0.1', 0), web.handler_type(project))
+def server(project, request):
+    handler = web.handler_type(project, lan=getattr(request, 'param', False))
+    httpd = ThreadingHTTPServer(('127.0.0.1', 0), handler)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
     yield httpd
@@ -66,6 +68,37 @@ def test_chat_rejects_unknown_recipients_and_fields(project, server):
 
 def test_wrong_host_is_refused(project, server):
     assert request(server, 'GET', '/status.json', headers={'Host': 'evil.test'})[0] == 403
+
+
+@pytest.mark.parametrize('peer, local, lan, expected', [
+    ('192.168.4.3', '192.168.4.2', True, ('192.168.4.2',)),
+    ('192.168.4.3', '192.168.4.2', False, ()),
+    ('8.8.8.8', '192.168.4.2', True, ()),
+    ('192.168.4.3', '8.8.8.8', True, ()),
+    ('192.168.4.3', '127.0.0.1', True, ()),
+])
+def test_lan_host_matches_the_receiving_interface(peer, local, lan, expected):
+    assert web._allowed_hosts(peer, local, lan) == expected
+
+
+@pytest.mark.parametrize('server', [True], indirect=True)
+def test_lan_login_protects_reads_and_chat(server, monkeypatch):
+    status, info = request(server, 'GET', '/lan')
+    assert status == 200
+    password = next(line.removeprefix('Password: ') for line in info.decode().splitlines()
+                    if line.startswith('Password: '))
+    auth = {'Authorization': 'Basic ' + base64.b64encode(f'nerv:{password}'.encode()).decode()}
+    monkeypatch.setattr(server.RequestHandlerClass, '_via_loopback', lambda self: False)
+    for path in ('/', '/status.json', '/api/files', '/raw/README.md', '/api/chat', '/lan'):
+        assert request(server, 'GET', path)[0] == 401
+    assert request(server, 'GET', '/', headers={'Authorization': 'Basic invalid'})[0] == 401
+    assert request(server, 'GET', '/lan', headers=auth)[0] == 404
+    assert request(server, 'GET', '/status.json', headers=auth)[0] == 200
+    body = {'to': ['builder'], 'text': 'Hello from the LAN'}
+    headers = {'Origin': f'http://127.0.0.1:{server.server_port}', 'X-Nerv-Chat': '1'}
+    assert request(server, 'POST', '/api/chat', body, headers)[0] == 401
+    assert request(server, 'POST', '/api/chat', body, auth)[0] == 403
+    assert request(server, 'POST', '/api/chat', body, {**auth, **headers})[0] == 201
 
 
 def explorer_files(project):

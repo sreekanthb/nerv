@@ -147,6 +147,16 @@ Closing a tab never stops an agent, and `nerv down` closes the tabs. The dashboa
 Tasks, Chat and a read-only Explorer that renders the project's Markdown and HTML
 files as static pages.
 
+To open the dashboard on another device on your network, start the team with
+`nerv up --lan`, or run `nerv refresh --lan` for a running team. On the other
+device, open `http://<LAN-IP>:8765` using the host computer's private IPv4
+address and your dashboard port. Get the browser login from
+<http://127.0.0.1:8765/lan> on the host computer. Signed-in devices can read
+the board, chats and visible project files, and send chat as the user. Use a
+trusted network because the connection uses plain HTTP. The console remembers
+the LAN setting for the project and generates a fresh password each time the
+dashboard starts. Run `nerv refresh --no-lan` to return to localhost.
+
 Give the team work from your own shell or the dashboard:
 
 ```sh
@@ -328,9 +338,11 @@ Tools: `brief`, `inbox`, `ack`, `mark_seen`, `send`, `show_message`, `list_tasks
 
 ## Security model
 
-nerv is a local, single-user tool. The board is a file in your project, the
-dashboard binds to 127.0.0.1 only and checks Host, Origin and a CSRF header, and nerv
-stores no credentials. The Explorer serves project files under a CSP sandbox with
+nerv is a local, single-user tool. The board is a file in your project and nerv
+stores no credentials. The dashboard defaults to loopback. LAN mode also accepts
+password-authenticated connections over private or link-local IPv4 addresses.
+Both modes check Host,
+Origin and a CSRF header. The Explorer serves project files under a CSP sandbox with
 scripts disabled, and never serves `.git`, `.env`, nerv's runtime state or git-ignored
 files. **Member identity is a cooperative convention, not an
 authentication boundary.** Any process running as your user can act as any member.

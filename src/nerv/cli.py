@@ -171,7 +171,7 @@ def cmd_up(ctx):
         from nerv import accounts
         members = [m for m in ctx.project.members.values() if not only or m.id in only]
         skip = accounts.ensure(ctx.project, members, interactive=sys.stdin.isatty())
-    console.up(ctx.project, port=ctx.args.port, only=only, skip=skip)
+    console.up(ctx.project, port=ctx.args.port, lan=ctx.args.lan, only=only, skip=skip)
     attach = ctx.args.attach if ctx.args.attach is not None else sys.stdout.isatty()
     if not attach:
         print(f'Open it any time with `nerv attach` (tmux session {ctx.project.session_name()}).')
@@ -326,11 +326,11 @@ def cmd_status(ctx):
 
 
 def cmd_refresh(ctx):
-    from nerv import console
-    result = console.refresh(ctx.project, port=ctx.args.port, check_only=ctx.args.check)
+    from nerv import console, web
+    result = console.refresh(ctx.project, port=ctx.args.port, lan=ctx.args.lan, check_only=ctx.args.check)
     ctx.output(result, lambda r: print(
         ('Would ' if ctx.args.check else 'Refreshed: ') + ', '.join(f'{v} {k}' for k, v in r['windows'].items()) +
-        f" (dashboard http://127.0.0.1:{r['port']}). Agent windows untouched."))
+        f" (dashboard {web.dashboard_urls(r['port'], r['lan'])}). Agent windows untouched."))
 
 
 def cmd_relay(ctx):
@@ -340,7 +340,7 @@ def cmd_relay(ctx):
 
 def cmd_serve(ctx):
     from nerv import web
-    web.serve(ctx.project, port=ctx.args.port)
+    web.serve(ctx.project, port=ctx.args.port, lan=ctx.args.lan)
 
 
 def cmd_mcp(ctx):
@@ -604,7 +604,9 @@ def build_parser():
     p.add_argument('--no-input', action='store_true',
                    help='Never prompt; use --member or the default team')
     add('doctor', cmd_doctor, 'Check the installation, runtimes and sessions')
+    lan_help = 'Share the dashboard on your trusted LAN (get the login at /lan on localhost)'
     p = add('up', cmd_up, 'Start (or repair) the team console: members, relay and dashboard')
+    p.add_argument('--lan', action=argparse.BooleanOptionalAction, help=lan_help)
     p.add_argument('--port', type=int, default=8765, help='Dashboard port (default 8765)')
     p.add_argument('--only', metavar='IDS', help='Comma-separated members to start')
     p.add_argument('--no-login', action='store_true', help='Do not check or prompt for logins')
@@ -635,6 +637,7 @@ def build_parser():
     p = add('relay', cmd_relay, 'Run the relay in the foreground (started by `nerv up`)')
     p.add_argument('--once', action='store_true')
     p = add('serve', cmd_serve, 'Run the local dashboard (started by `nerv up`)')
+    p.add_argument('--lan', action='store_true', help=lan_help)
     p.add_argument('--port', type=int, default=8765)
     add('mcp', cmd_mcp, 'Run the MCP server on stdio (use with --as MEMBER)')
     p = add('hook', cmd_hook, 'Hook entry point used by agent runtimes')
@@ -649,6 +652,7 @@ def build_parser():
     p = add('refresh', cmd_refresh, 'Restart only the relay and dashboard (agents, sessions and '
                                     'delivery stops are untouched)')
     p.add_argument('--check', action='store_true', help='Show what would be restarted')
+    p.add_argument('--lan', action=argparse.BooleanOptionalAction, help=lan_help)
     p.add_argument('--port', type=int)
     p = add('delivery', cmd_delivery, "Show, stop or resume a member's automatic wake-ups")
     p.add_argument('member')

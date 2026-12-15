@@ -5,6 +5,7 @@ from urllib.error import HTTPError
 import pytest
 
 from nerv import console, shutdown, tmux
+from nerv.project import atomic_json
 from nerv.runtimes import codex
 
 
@@ -66,6 +67,22 @@ def test_refresh_is_refused_during_shutdown(running, monkeypatch):
     shutdown.request(project)
     with pytest.raises(ValueError, match='refresh refused'):
         console.refresh(project, check_only=True)
+
+
+def test_refresh_remembers_and_can_disable_lan(project, monkeypatch):
+    monkeypatch.setattr(tmux, 'has_session', lambda session: True)
+    monkeypatch.setattr(tmux, 'windows', lambda session: {'relay': {}, 'dashboard': {}})
+    launches = {}
+    monkeypatch.setattr(tmux, 'respawn', lambda session, window, argv, cwd: launches.update({window: argv}))
+    monkeypatch.setattr(console, 'install_stop_key', lambda *args: None)
+    monkeypatch.setattr(tmux, 'set_status', lambda *args: None)
+    monkeypatch.setattr(console.relay, 'status', lambda project: {'running': True})
+    monkeypatch.setattr(console, '_dashboard_ready', lambda port: True)
+    atomic_json(project.runtime_dir / 'console.json', {'port': 8888})
+    for option, enabled in [(None, False), (True, True), (None, True), (False, False), (None, False)]:
+        result = console.refresh(project, lan=option)
+        assert result['lan'] is enabled and result['port'] == 8888
+        assert ('--lan' in launches['dashboard']) is enabled
 
 
 def test_ghostty_reuses_tabs_attached_to_views(monkeypatch):

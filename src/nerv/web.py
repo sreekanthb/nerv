@@ -1,17 +1,19 @@
-"""Local dashboard: team status, task board, chat and a read-only file explorer
-on 127.0.0.1 only.
+"""Local dashboard: team status, task board, chat and a read-only file explorer.
 
 The browser can read status and send chats as ``user``; it can never act as a
-member. Requests are checked for a loopback client, an exact Host header and a
+member. Requests are checked for a permitted client, an exact Host header and a
 same-origin Origin; chat writes also need a custom header (CSRF guard). Project
 files are served under ``/raw/`` with a CSP sandbox that blocks every script, so
 HTML and SVG files render as static pages.
 """
+import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 import ipaddress
 import json
 import re
+import secrets
+import socket
 import sqlite3
 from urllib.parse import parse_qs, unquote, urlsplit
 import uuid
@@ -21,6 +23,8 @@ from nerv.project import read_json
 
 BODY_LIMIT = 65536
 SERVICE = 'nerv-dashboard'
+LAN_NETWORKS = tuple(ipaddress.ip_network(cidr) for cidr in
+                     ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16'))
 RAW_POLICY = ("sandbox allow-same-origin allow-popups; default-src 'none'; script-src 'none'; "
               "img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https:; "
               "font-src 'self' data: https:; media-src 'self' data:; frame-ancestors 'self'")
@@ -71,8 +75,37 @@ def _unique_fields(pairs):
     return value
 
 
-def handler_type(project):
+def _lan_address(address):
+    return any(address in network for network in LAN_NETWORKS)
+
+
+def _allowed_hosts(peer, local, lan):
+    peer = ipaddress.ip_address(peer)
+    local = ipaddress.ip_address(local)
+    if local.is_loopback and peer.is_loopback:
+        return ('localhost', '127.0.0.1', '[::1]')
+    if lan and _lan_address(local) and (_lan_address(peer) or peer.is_loopback):
+        return (str(local),)
+    return ()
+
+
+def dashboard_urls(port, lan):
+    urls = [f'http://127.0.0.1:{port}']
+    if lan:
+        try:
+            addresses = socket.gethostbyname_ex(socket.gethostname())[2]
+        except OSError:
+            addresses = []
+        ips = sorted({ip for ip in addresses if _lan_address(ipaddress.ip_address(ip))})
+        urls.extend(f'http://{ip}:{port}' for ip in ips or ['<LAN-IP>'])
+    return ', '.join(urls)
+
+
+def handler_type(project, *, lan=False):
     members = set(project.members)
+    if lan:
+        password = secrets.token_urlsafe(12)
+        lan_auth = b'Basic ' + base64.b64encode(f'nerv:{password}'.encode('ascii'))
 
     class Handler(BaseHTTPRequestHandler):
         server_version = 'nerv'
@@ -86,6 +119,8 @@ def handler_type(project):
             self.send_header('Cache-Control', 'no-store')
             self.send_header('X-Content-Type-Options', 'nosniff')
             self.send_header('X-Frame-Options', 'SAMEORIGIN' if raw else 'DENY')
+            if status == 401:
+                self.send_header('WWW-Authenticate', 'Basic realm="nerv dashboard"')
             if raw:
                 self.send_header('Content-Security-Policy', RAW_POLICY)
             self.send_header('Referrer-Policy', 'no-referrer')
@@ -98,10 +133,11 @@ def handler_type(project):
 
         def _allowed(self, write=False):
             try:
-                if not ipaddress.ip_address(self.client_address[0]).is_loopback:
-                    return False
-                port = self.server.server_address[1]
-                hosts = {f'{h}:{port}' for h in ('127.0.0.1', 'localhost', '[::1]')}
+                local, port = self.connection.getsockname()[:2]
+                names = _allowed_hosts(self.client_address[0], local, lan)
+                hosts = {f'{name}:{port}' for name in names}
+                if port == 80:
+                    hosts.update(names)
                 host = self.headers.get('Host', '').lower()
                 if len(self.headers.get_all('Host', [])) != 1 or host not in hosts:
                     return False
@@ -114,13 +150,31 @@ def handler_type(project):
             except (ValueError, AttributeError):
                 return False
 
+        def _via_loopback(self):
+            return (ipaddress.ip_address(self.client_address[0]).is_loopback and
+                    ipaddress.ip_address(self.connection.getsockname()[0]).is_loopback)
+
+        def _authorize(self, write=False):
+            if not self._allowed(write):
+                self._json(403, {'error': 'This request requires the dashboard origin'})
+                return False
+            if lan and not self._via_loopback():
+                auth = self.headers.get('Authorization', '').encode('latin-1')
+                if not secrets.compare_digest(auth, lan_auth):
+                    self._json(401, {'error': 'Get the LAN login from /lan on the host computer via localhost'})
+                    return False
+            return True
+
         def do_GET(self):
             path = urlsplit(self.path).path
-            if not self._allowed():
-                self._json(403, {'error': 'The dashboard only serves its own local origin'})
+            if not self._authorize():
                 return
             if path == '/':
                 self._send(200, page().encode('utf-8'), 'text/html; charset=utf-8')
+            elif path == '/lan' and lan and self._via_loopback():
+                info = (f'Open the LAN address on your other device.\n{dashboard_urls(self.server.server_port, True)}\n\n'
+                        f'Username: nerv\nPassword: {password}\n\nThis password changes when the dashboard restarts.\n')
+                self._send(200, info.encode(), 'text/plain; charset=utf-8')
             elif path == '/status.json':
                 self._json(200, snapshot(project))
             elif path == '/api/chat':
@@ -205,8 +259,7 @@ def handler_type(project):
             if urlsplit(self.path).path != '/api/chat':
                 self._json(404, {'error': 'Not found'})
                 return
-            if not self._allowed(write=True):
-                self._json(403, {'error': 'Chat requires the local dashboard origin'})
+            if not self._authorize(write=True):
                 return
             if self.headers.get_content_type() != 'application/json':
                 self._json(415, {'error': 'Use application/json'})
@@ -252,11 +305,13 @@ def handler_type(project):
     return Handler
 
 
-def serve(project, port=8765, host='127.0.0.1'):
-    if not ipaddress.ip_address(host).is_loopback:
+def serve(project, port=8765, host='127.0.0.1', *, lan=False):
+    if lan:
+        host = '0.0.0.0'
+    elif not ipaddress.ip_address(host).is_loopback:
         raise ValueError('The dashboard only binds to a loopback address')
-    server = ThreadingHTTPServer((host, port), handler_type(project))
-    print(f'nerv dashboard: http://{host}:{server.server_port}', flush=True)
+    server = ThreadingHTTPServer((host, port), handler_type(project, lan=lan))
+    print(f'nerv dashboard: {dashboard_urls(server.server_port, lan)}', flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

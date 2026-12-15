@@ -10,7 +10,7 @@ import sys
 import time
 from urllib.request import urlopen
 
-from nerv import delivery, prompts, relay, runtimes, shutdown, store, tmux
+from nerv import delivery, prompts, relay, runtimes, shutdown, store, tmux, web
 from nerv.project import atomic_json, nerv_command, read_json
 
 SERVICE_WINDOWS = ('relay', 'dashboard')
@@ -93,7 +93,14 @@ def _dashboard_ready(port, timeout=6):
     return False
 
 
-def up(project, *, port=8765, only=None, skip=(), log=print):
+def _dashboard_argv(project, port, lan):
+    argv = _nerv_argv(project, 'serve', '--port', str(port))
+    if lan:
+        argv.append('--lan')
+    return argv
+
+
+def up(project, *, port=8765, lan=None, only=None, skip=(), log=print):
     """Start or repair the console. Returns a summary per member."""
     problems = check(project)
     if 'tmux' in problems:
@@ -103,9 +110,12 @@ def up(project, *, port=8765, only=None, skip=(), log=print):
     session = project.session_name()
     windows = tmux.windows(session) if tmux.has_session(session) else None
     saved = read_json(project.runtime_dir / 'console.json', {}) or {}
+    was_lan = saved.get('lan') is True
+    if lan is None:
+        lan = was_lan
     if windows and 'dashboard' in windows and not windows['dashboard']['dead'] and saved.get('port'):
         port = saved['port']  # keep the dashboard that is already serving
-    dashboard = _nerv_argv(project, 'serve', '--port', str(port))
+    dashboard = _dashboard_argv(project, port, lan)
     relay_argv = _nerv_argv(project, 'relay')
     if windows is None:
         tmux.new_session(session, 'dashboard', dashboard, cwd=project.root)
@@ -113,12 +123,12 @@ def up(project, *, port=8765, only=None, skip=(), log=print):
         log(f'Started tmux session {session}')
     elif 'dashboard' not in windows:
         tmux.new_window(session, 'dashboard', dashboard, cwd=project.root)
-    elif windows['dashboard']['dead']:
+    elif windows['dashboard']['dead'] or lan != was_lan:
         tmux.respawn(session, 'dashboard', dashboard, cwd=project.root)
     _ensure_relay(project, session, windows, relay_argv)
     stop_key = install_stop_key(project, session, log)
     tmux.set_status(session, _status_line(project, stop_key))
-    atomic_json(project.runtime_dir / 'console.json', {'port': port, 'session': session,
+    atomic_json(project.runtime_dir / 'console.json', {'port': port, 'lan': lan, 'session': session,
                                                        'stop_key': stop_key})
     summary = {}
     selected = [m for m in project.members.values() if not only or m.id in only]
@@ -166,7 +176,7 @@ def up(project, *, port=8765, only=None, skip=(), log=print):
     for member_id, state in summary.items():
         log(f'  {member_id:<16} {state}')
     if _dashboard_ready(port):
-        log(f'Dashboard: http://127.0.0.1:{port}')
+        log(f'Dashboard: {web.dashboard_urls(port, lan)}')
     else:
         log(f'Dashboard did not answer on port {port}; check the "dashboard" window '
             f'(another program may be using the port; try `nerv up --port <n>`)')
@@ -182,7 +192,7 @@ def _ensure_relay(project, session, windows, relay_argv):
         tmux.new_window(session, 'relay', relay_argv, cwd=project.root)
 
 
-def refresh(project, *, port=None, check_only=False, log=print):
+def refresh(project, *, port=None, lan=None, check_only=False, log=print):
     """Restart only the relay and dashboard windows (e.g. after upgrading nerv).
 
     Agent windows, session bindings and per-member delivery stops are untouched."""
@@ -194,11 +204,13 @@ def refresh(project, *, port=None, check_only=False, log=print):
         raise ValueError('No console is running for this project; start it with `nerv up`')
     saved = read_json(project.runtime_dir / 'console.json', {}) or {}
     port = port or saved.get('port') or 8765
+    if lan is None:
+        lan = saved.get('lan') is True
     windows = tmux.windows(session)
     plan = {name: ('restart' if name in windows else 'create') for name in SERVICE_WINDOWS}
     if check_only:
-        return {'session': session, 'port': port, 'windows': plan}
-    dashboard = _nerv_argv(project, 'serve', '--port', str(port))
+        return {'session': session, 'port': port, 'lan': lan, 'windows': plan}
+    dashboard = _dashboard_argv(project, port, lan)
     if 'dashboard' in windows:
         tmux.respawn(session, 'dashboard', dashboard, cwd=project.root)
     else:
@@ -210,12 +222,12 @@ def refresh(project, *, port=None, check_only=False, log=print):
         tmux.new_window(session, 'relay', relay_argv, cwd=project.root)
     stop_key = install_stop_key(project, session, log)
     tmux.set_status(session, _status_line(project, stop_key))
-    atomic_json(project.runtime_dir / 'console.json', {'port': port, 'session': session,
+    atomic_json(project.runtime_dir / 'console.json', {'port': port, 'lan': lan, 'session': session,
                                                        'stop_key': stop_key})
     deadline = time.monotonic() + 8
     while not relay.status(project)['running'] and time.monotonic() < deadline:
         time.sleep(0.1)
-    result = {'session': session, 'port': port, 'windows': plan,
+    result = {'session': session, 'port': port, 'lan': lan, 'windows': plan,
               'relay': relay.status(project)['running'], 'dashboard': _dashboard_ready(port)}
     if not (result['relay'] and result['dashboard']):
         raise ValueError('Refresh ran, but ' + ' and '.join(

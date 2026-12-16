@@ -208,6 +208,28 @@ def test_acks_wait_for_the_next_wake(bound, codex_session):
     assert '1 request(s) to acknowledge and 1 unread event(s)' in codex_session['sent'][0]
 
 
+def test_notes_are_batched_but_chats_and_requests_wake_at_once(bound, codex_session):
+    binding = bound.bindings()['builder']
+    board.send(bound, 'lead', 'builder', 'FYI: docs moved', kind='note')
+    board.send(bound, 'reviewer', 'builder', 'FYI: CI is green', kind='note')
+    now = time.time()
+    result = relay.reconcile(bound, 'builder', binding, now)
+    assert codex_session['sent'] == [] and set(result['states'].values()) == {'quiet'}
+    # Left unread, the batch costs one wake after the delay.
+    relay.reconcile(bound, 'builder', binding, now + bound.delivery['note_delay'] + 5)
+    assert len(codex_session['sent']) == 1 and '2 unread event(s)' in codex_session['sent'][0]
+    for kind in ('chat', 'question'):
+        for note in board.notifications(bound, 'builder'):
+            if note['requires_ack']:
+                board.ack(bound, 'builder', note['id'])
+            else:
+                board.mark_seen(bound, 'builder', [note['id']])
+        codex_session['sent'].clear()
+        board.send(bound, 'lead', 'builder', 'Now please', kind=kind)
+        relay.reconcile(bound, 'builder', binding, now + 1000)
+        assert len(codex_session['sent']) == 1, kind
+
+
 def test_an_ack_left_unread_wakes_after_the_delay(bound, codex_session):
     binding = bound.bindings()['builder']
     board.ack(bound, 'lead', board.send(bound, 'builder', 'lead', 'Please review'))

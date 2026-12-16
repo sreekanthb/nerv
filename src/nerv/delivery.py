@@ -56,14 +56,17 @@ def decide(attempt, now, *, max_attempts=2, receipt_timeout=60.0, base_backoff=5
     return {'due': True, 'status': 'ready', 'next_attempt_at': deadline}
 
 
-def quiet(notes, now, ack_delay):
-    """IDs of unread acks young enough to wait for the member's next inbox read.
+def quiet(notes, now, ack_delay, note_delay=0.0):
+    """IDs of unread acks and notes young enough to wait for the next inbox read.
 
-    An ack only reports that a request was read, so it does not cost a wake-up of
-    its own unless it is still unread after ``ack_delay`` seconds."""
+    An ack only reports that a request was read and a note asks for nothing, so
+    neither costs a wake-up of its own unless it is still unread after its delay.
+    Requests and chats always wake."""
+    delays = {'ack': ack_delay, 'note': note_delay}
     found = set()
     for note in notes:
-        if note.get('kind') != 'ack':
+        ack_delay = delays.get(note.get('kind'))
+        if not ack_delay:
             continue
         try:
             age = now - datetime.fromisoformat(note['created_at']).timestamp()

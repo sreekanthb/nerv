@@ -73,8 +73,8 @@ def reconcile(project, member, binding, now, *, send=None):
                 attempts.pop(mid, None)
                 return delivery.decide(None, now)
 
-        # Fresh acks wait for the next wake or inbox read (see delivery.quiet).
-        quiet = delivery.quiet(notes, now, config['ack_delay'])
+        # Fresh acks and notes wait for the next wake or inbox read (see delivery.quiet).
+        quiet = delivery.quiet(notes, now, config['ack_delay'], config['note_delay'])
 
         def plan():
             return {mid: {'due': False, 'status': 'quiet'} if mid in quiet and mid not in attempts

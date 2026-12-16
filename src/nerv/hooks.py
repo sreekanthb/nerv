@@ -40,7 +40,8 @@ def handle(project, payload, member_id=None):
                 claude.record_state(project, member, 'idle', session)
                 return None
             reasons = claude.take_pending(project, member)
-            quiet = delivery.quiet(notes, time.time(), project.delivery['ack_delay'])
+            quiet = delivery.quiet(notes, time.time(), project.delivery['ack_delay'],
+                                   project.delivery['note_delay'])
             if any(n['id'] not in quiet for n in notes) and not payload.get('stop_hook_active'):
                 reasons.append(prompts.wake(project, member, notes))
             if reasons:

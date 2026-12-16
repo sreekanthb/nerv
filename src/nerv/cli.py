@@ -39,6 +39,15 @@ def _short(text, width=100):
     return line if len(line) <= width else line[:width - 1] + '…'
 
 
+def _tokens(context):
+    if not context:
+        return '-'
+    text = f"{round(context['tokens'] / 1000)}k"
+    if context.get('window'):
+        text += f"/{round(context['window'] / 1000)}k"
+    return text + ('!' if context.get('heavy') else '')
+
+
 def _print_messages(messages, *, empty='Nothing waiting.'):
     if not messages:
         print(empty)
@@ -318,7 +327,12 @@ def cmd_status(ctx):
             d = m['delivery']
             print(f"  {m['id']:<16} {m['runtime']:<9} {m['state']:<10} task={m['task'] or '-':<8} "
                   f"delivery={d.get('transport') or 'idle'} pending={d.get('pending') if d.get('pending') is not None else '-'}"
-                  f"  {_short(m['note'], 50)}")
+                  f" context={_tokens(m.get('context'))}  {_short(m['note'], 50)}")
+        heavy = [m['id'] for m in s['members'] if (m.get('context') or {}).get('heavy')]
+        if heavy:
+            print(f"  ! Large context: {', '.join(heavy)}. Each step re-sends it, so usage limits drain "
+                  'faster. Run /compact in that session, or start a fresh one (close its window, '
+                  '`nerv sessions forget <member>`, `nerv up`).')
         if s.get('shutdown'):
             print(f"  shutdown: {s['shutdown']['phase']} ({len(s['shutdown']['ready'])}/"
                   f"{len(s['shutdown']['members'])} ready)")

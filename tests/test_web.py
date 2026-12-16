@@ -274,3 +274,15 @@ def test_chat_api_serves_one_day(project, server):
     assert json.loads(request(server, 'GET', '/api/chat?since=2999-01-01T00:00:00Z')[1])['messages'] == []
     for bad in ('since=yesterday', 'since=2026-01-01T00:00:00', 'until=2026-13-01T00:00:00Z'):
         assert request(server, 'GET', '/api/chat?' + bad)[0] == 400
+
+
+def test_status_reports_context_size_and_flags_heavy_sessions(project, server, monkeypatch):
+    from nerv.runtimes import claude, codex
+    project.save_binding('builder', {'runtime': 'codex', 'thread': 'x'})
+    project.save_binding('lead', {'runtime': 'claude', 'thread': 'y'})
+    monkeypatch.setattr(codex, 'context', lambda p, m, b: {'tokens': 205000, 'window': 258400})
+    monkeypatch.setattr(claude, 'context', lambda p, m, b: {'tokens': 40000, 'window': None})
+    members = {m['id']: m['context'] for m in json.loads(request(server, 'GET', '/status.json')[1])['members']}
+    assert members['builder'] == {'tokens': 205000, 'window': 258400, 'heavy': True}
+    assert members['lead'] == {'tokens': 40000, 'window': None, 'heavy': False}
+    assert members['reviewer'] is None  # no session yet

@@ -9,6 +9,7 @@
 ``inspect(project, member, binding)`` -> {'state': idle|active|queued|stopped|unknown, ...}
 ``interrupt(project, member, binding)`` -> inspect() result afterwards
 ``limited(project, member, binding)`` -> optional quota check used before delivery
+``context(project, member, binding)`` -> {'tokens', 'window'} of the session's context, or None
 ``account(member)`` -> key shared by members that use the same login
 ``logged_in(member)`` -> True, False, or None when unknown
 ``login_command(member)`` -> (argv, env) for an interactive login; ``after_login(member)``

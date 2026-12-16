@@ -305,3 +305,29 @@ def test_codex_control_socket_follows_codex_symlink(tmp_path, monkeypatch):
         server.close()
     finally:
         shutil.rmtree(short, ignore_errors=True)
+
+
+def test_context_size_is_read_from_the_newest_model_call(project, tmp_path, monkeypatch):
+    import json
+    from nerv.runtimes import claude, codex, opencode
+    builder, lead = project.members['builder'], project.members['lead']
+    thread = '00000000-0000-4000-8000-0000000000aa'
+    home = tmp_path / 'codex-home'
+    log = home / 'sessions' / '2026' / f'rollout-x-{thread}.jsonl'
+    log.parent.mkdir(parents=True)
+    count = lambda tokens: json.dumps({'type': 'event_msg', 'payload': {'type': 'token_count', 'info': {
+        'last_token_usage': {'input_tokens': tokens}, 'model_context_window': 258400}}})
+    log.write_text('\n'.join([count(90000), 'not json', count(205000), count(0)]) + '\n')
+    monkeypatch.setattr(codex, 'home', lambda member: home)
+    assert codex.context(project, builder, {'thread': thread}) == {'tokens': 205000, 'window': 258400}
+    assert codex.context(project, builder, {'thread': '00000000-0000-4000-8000-0000000000bb'}) is None
+
+    transcript = tmp_path / 'claude.jsonl'
+    reply = lambda usage, side=False: json.dumps({'type': 'assistant', 'isSidechain': side,
+                                                  'message': {'usage': usage}})
+    transcript.write_text('\n'.join([
+        reply({'input_tokens': 2, 'cache_read_input_tokens': 348000, 'cache_creation_input_tokens': 100}),
+        reply({'input_tokens': 5, 'cache_read_input_tokens': 9000}, side=True)]) + '\n')
+    monkeypatch.setattr(claude, 'transcript', lambda p, m, s: transcript)
+    assert claude.context(project, lead, {'thread': thread}) == {'tokens': 348102, 'window': None}
+    assert opencode.context(project, lead, {}) is None

@@ -336,5 +336,9 @@ def interrupt(project, member, binding):
     return _inspect(client)
 
 
+def context(project, member, binding):
+    return None  # not reported by the OpenCode service
+
+
 def limited(project, member, binding):
     return None

@@ -25,7 +25,7 @@ RUNTIMES = ('codex', 'claude', 'opencode')
 RESERVED = frozenset({'user', 'all', 'team', 'any', 'nerv', 'none', 'everyone'})
 MEMBER_ID = re.compile(r'[a-z][a-z0-9-]{0,31}\Z')
 DELIVERY_DEFAULTS = {'max_attempts': 2, 'receipt_timeout': 60.0, 'base_backoff': 5.0,
-                     'poll_interval': 1.0, 'ack_delay': 300.0}
+                     'poll_interval': 1.0, 'ack_delay': 300.0, 'note_delay': 120.0}
 
 
 class ConfigError(ValueError):
@@ -284,6 +284,26 @@ def read_json(path, default=None):
         return json.loads(Path(path).read_text())
     except FileNotFoundError:
         return default
+
+
+def tail_records(path, size=512 * 1024):
+    """JSON objects from the last ``size`` bytes of a JSON-lines file, oldest first.
+
+    Session logs grow to many megabytes; the newest records are all nerv needs."""
+    records = []
+    with open(path, 'rb') as handle:
+        length = handle.seek(0, os.SEEK_END)
+        handle.seek(max(0, length - size))
+        if length > size:
+            handle.readline()  # drop the partial first line
+        for line in handle:
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(record, dict):
+                records.append(record)
+    return records
 
 
 @contextmanager

@@ -21,6 +21,7 @@ import time
 import uuid
 
 from nerv import __version__, prompts
+from nerv.project import tail_records
 
 NAME = 'codex'
 STARTUP_ON_LAUNCH = False  # the startup prompt is queued after the thread exists
@@ -492,6 +493,40 @@ def interrupt(project, member, binding):
         return _inspect(client)
 
 
+_ROLLOUTS = {}
+
+
+def _rollout(member, thread):
+    """This thread's session log, or None when it cannot be identified."""
+    key = (str(home(member)), thread)
+    path = _ROLLOUTS.get(key)
+    if path is None or not path.exists():
+        paths = list((home(member) / 'sessions').rglob('*' + thread + '.jsonl'))
+        if len(paths) != 1:
+            return None
+        path = _ROLLOUTS[key] = paths[0]
+    return path
+
+
+def context(project, member, binding):
+    """How full the session's context is: ``{'tokens', 'window'}`` from the newest
+    model call in the session log, or None when unknown."""
+    try:
+        path = _rollout(member, str(uuid.UUID(binding['thread'])))
+        records = tail_records(path) if path else []
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    for record in reversed(records):
+        event = record.get('payload') if record.get('type') == 'event_msg' else None
+        info = event.get('info') if isinstance(event, dict) and event.get('type') == 'token_count' else None
+        usage = info.get('last_token_usage') if isinstance(info, dict) else None
+        # A failed call (such as a usage-limit error) records zero tokens: skip it.
+        if isinstance(usage, dict) and type(usage.get('input_tokens')) is int and usage['input_tokens'] > 0:
+            window = info.get('model_context_window')
+            return {'tokens': usage['input_tokens'], 'window': window if type(window) is int else None}
+    return None
+
+
 def limited(project, member, binding):
     """Return a check for structured quota errors in this thread's rollout log."""
     thread = binding.get('thread')
@@ -501,10 +536,10 @@ def limited(project, member, binding):
     def check_rollout(after):
         from nerv.delivery import classify
         from datetime import datetime
-        paths = list((home(member) / 'sessions').rglob('*' + thread + '.jsonl'))
-        if len(paths) != 1:
+        path = _rollout(member, thread)
+        if path is None:
             return False  # Unknown is not evidence of a quota stop.
-        with paths[0].open() as handle:
+        with path.open() as handle:
             for line in handle:
                 try:
                     record = json.loads(line)

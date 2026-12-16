@@ -20,7 +20,7 @@ import sqlite3
 from urllib.parse import parse_qs, unquote, urlsplit
 import uuid
 
-from nerv import board, chat, explorer, relay, shutdown, store, tasks
+from nerv import board, chat, explorer, relay, runtimes, shutdown, store, tasks
 from nerv.project import NERV_DIR, read_json
 
 BODY_LIMIT = 65536
@@ -35,6 +35,25 @@ FORWARDED_HEADERS = ('Forwarded', 'X-Forwarded-For', 'X-Forwarded-Host', 'X-Forw
 RAW_POLICY = ("sandbox allow-same-origin allow-popups; default-src 'none'; script-src 'none'; "
               "img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https:; "
               "font-src 'self' data: https:; media-src 'self' data:; frame-ancestors 'self'")
+
+
+# Every step an agent takes re-sends its whole context, so a large one drains usage
+# limits quickly whatever the model's window is.
+CONTEXT_WARN_TOKENS = 150_000
+
+
+def _context(project, member, binding):
+    """Allowlisted numbers only: how full a member's session context is."""
+    if not binding:
+        return None
+    try:
+        found = runtimes.get(binding.get('runtime') or member.runtime).context(project, member, binding)
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not found:
+        return None
+    return {'tokens': found['tokens'], 'window': found['window'],
+            'heavy': found['tokens'] >= CONTEXT_WARN_TOKENS}
 
 
 def snapshot(project):
@@ -57,6 +76,7 @@ def snapshot(project):
             'session': 'bound' if member.id in bindings else 'none',
             'state': reported.get('state', 'unknown'), 'task': reported.get('task_id'),
             'note': reported.get('note', ''), 'reported_at': reported.get('updated_at'),
+            'context': _context(project, member, bindings.get(member.id)),
             'delivery': {'transport': cache.get('transport'), 'pending': cache.get('pending'),
                          'checked_at': cache.get('checked_at')}})
     console = read_json(project.runtime_dir / 'console.json', {}) or {}

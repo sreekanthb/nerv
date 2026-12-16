@@ -21,7 +21,7 @@ import time
 import uuid
 
 from nerv import delivery, prompts, tmux
-from nerv.project import atomic_json, lock, nerv_command, read_json
+from nerv.project import atomic_json, lock, nerv_command, read_json, tail_records
 
 NAME = 'claude'
 STARTUP_ON_LAUNCH = True
@@ -230,6 +230,27 @@ def interrupt(project, member, binding):
         tmux.send_keys(project.session_name(), member.id, 'Escape')
         record_state(project, member, 'idle', binding.get('thread'))
     return inspect(project, member, binding)
+
+
+def context(project, member, binding):
+    """How full the session's context is: ``{'tokens', 'window'}`` from the newest
+    main-conversation reply in the transcript, or None when unknown. Claude Code does
+    not record the model's window, so ``window`` is None."""
+    try:
+        records = tail_records(transcript(project, member, str(uuid.UUID(binding['thread']))),
+                               size=2 * 1024 * 1024)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    for record in reversed(records):
+        message = record.get('message')
+        usage = message.get('usage') if isinstance(message, dict) else None
+        if record.get('type') != 'assistant' or record.get('isSidechain') or not isinstance(usage, dict):
+            continue
+        parts = [usage.get(key, 0) for key in ('input_tokens', 'cache_read_input_tokens',
+                                               'cache_creation_input_tokens')]
+        if all(type(part) is int for part in parts) and sum(parts) > 0:
+            return {'tokens': sum(parts), 'window': None}
+    return None
 
 
 def limited(project, member, binding):

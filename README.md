@@ -178,6 +178,13 @@ to end, and the LAN password still applies. Do not use `tailscale serve` or
 `tailscale funnel`: they reach the dashboard through localhost, where it asks for
 no password.
 
+The Team page and `nerv status` show how full each member's context is. A member
+at 150,000 tokens or more is flagged, because every step re-sends the whole
+context and drains usage limits quickly. Run `/compact` in that session, or start
+a fresh one: close its window, run `nerv sessions forget <member>`, then `nerv up`.
+The member picks its work back up from the board. Context size is read from the
+Codex and Claude Code session logs; OpenCode members show none.
+
 Give the team work from your own shell or the dashboard:
 
 ```sh
@@ -335,6 +342,7 @@ product = ["lead", "builder"]
 max_attempts = 2            # wake-ups per notification
 receipt_timeout = 60        # seconds before a wake-up may be retried
 ack_delay = 300             # seconds an unread ack waits before it wakes anyone
+note_delay = 120            # the same for a note; requests and chats wake at once
 ```
 
 A member with a `cwd` outside the project still uses this project's board. nerv
